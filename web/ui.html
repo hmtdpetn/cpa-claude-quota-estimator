@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude 额度估算</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #677084; --line: #e3e6ec;
+  --accent: #c2643c; --ok: #2f8a57; --warn: #b7791f; --bad: #c0392b; --chip: #eef0f4;
+  --bar: #e7e9ee; --bar-fill: #c2643c;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171c; --panel: #1d2027; --text: #e7e9ee; --muted: #9aa2b1; --line: #2c3039;
+    --chip: #262a33; --bar: #2c3039; --bar-fill: #d9784f;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171c; --panel: #1d2027; --text: #e7e9ee; --muted: #9aa2b1; --line: #2c3039;
+  --chip: #262a33; --bar: #2c3039; --bar-fill: #d9784f;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 16px; margin: 28px 0 10px; }
+.note { color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }
+.btns { display: flex; gap: 8px; flex-wrap: wrap; }
+button, select, input { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; margin-top: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+.card h3 { margin: 0; font-size: 15px; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.sub { color: var(--muted); font-size: 12px; }
+.win { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+.win-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.win-name { font-weight: 600; }
+.bar { height: 6px; background: var(--bar); border-radius: 3px; overflow: hidden; margin: 4px 0 10px; }
+.bar > span { display: block; height: 100%; background: var(--bar-fill); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 16px; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.chip { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--chip); }
+.c-high { color: var(--ok); } .c-medium { color: var(--warn); } .c-low { color: var(--bad); } .c-insufficient { color: var(--muted); }
+.proj { font-size: 12.5px; margin-top: 8px; color: var(--muted); }
+.proj b { color: var(--text); font-weight: 600; }
+.err { color: var(--bad); }
+table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+.table-wrap { overflow-x: auto; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#login { display: none; margin-top: 16px; }
+#login.show { display: block; }
+.kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 18px; font-size: 13px; }
+.kv div span:first-child { color: var(--muted); margin-right: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Claude 额度估算</h1>
+      <p class="note">API 等价容量估算：按当前/近期负载结构折算的 Claude API 价格等价值，不是 Anthropic 官方美元额度或真实余额。</p>
+    </div>
+    <div class="btns">
+      <button id="reload">重新加载</button>
+      <button id="refresh" class="primary" title="受冷却时间与 Retry-After 限制">刷新额度</button>
+    </div>
+  </header>
+
+  <section id="login" class="card">
+    <div class="row">
+      <label for="key">管理密钥</label>
+      <input id="key" type="password" autocomplete="off" size="36">
+      <button id="save-key" class="primary">连接</button>
+    </div>
+    <p class="note">密钥仅保存在本标签页的 sessionStorage 中。</p>
+  </section>
+
+  <p id="message" class="note"></p>
+  <div id="accounts" class="grid"></div>
+
+  <h2>历史周期</h2>
+  <div class="row">
+    <select id="h-account"></select>
+    <select id="h-window"><option value="7d">7d</option><option value="5h">5h</option></select>
+  </div>
+  <div class="table-wrap" style="margin-top:10px">
+    <table>
+      <thead><tr>
+        <th>周期开始</th><th>重置</th><th>首次观测</th><th>最终用量</th><th>观测 API 等价</th>
+        <th>隐含 100% 容量</th><th>置信度</th><th>主要模型</th><th>缓存读取比</th>
+      </tr></thead>
+      <tbody id="history"></tbody>
+    </table>
+  </div>
+
+  <h2>插件状态</h2>
+  <div id="status" class="card kv"></div>
+</main>
+<script>
+"use strict";
+const BASE = "/v0/management/plugins/cpa-claude-quota-estimator/v1";
+const SESSION_KEY = "cpa-claude-quota-estimator.key";
+const CONF = { insufficient: "数据不足", low: "低", medium: "中", high: "高" };
+let key = "";
+let accounts = [];
+
+function panelStoredValue(name) {
+  try {
+    let raw = localStorage.getItem(name);
+    if (!raw) return null;
+    const prefix = "enc::v1::";
+    if (raw.startsWith(prefix)) {
+      const secret = new TextEncoder().encode("cli-proxy-api-webui::secure-storage|" + location.host + "|" + navigator.userAgent);
+      const binary = atob(raw.slice(prefix.length));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i) ^ secret[i % secret.length];
+      raw = new TextDecoder().decode(bytes);
+    }
+    return JSON.parse(raw);
+  } catch (_) { return null; }
+}
+
+function readKey() {
+  const fromPanel = panelStoredValue("cli-proxy-auth");
+  const k = fromPanel && fromPanel.state && fromPanel.state.managementKey;
+  if (typeof k === "string" && k.trim()) return k.trim();
+  const direct = panelStoredValue("managementKey");
+  if (typeof direct === "string" && direct.trim()) return direct.trim();
+  try { return sessionStorage.getItem(SESSION_KEY) || ""; } catch (_) { return ""; }
+}
+
+(function theme() {
+  const t = panelStoredValue("cli-proxy-theme");
+  const v = typeof t === "string" ? t : (t && t.state && t.state.theme);
+  if (v === "dark" || v === "light") document.documentElement.dataset.theme = v;
+})();
+
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") node.className = v;
+    else if (k === "style") node.style.cssText = v;
+    else node.setAttribute(k, v);
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+
+async function api(path, options) {
+  const opts = Object.assign({ headers: {} }, options || {});
+  if (key) opts.headers.Authorization = "Bearer " + key;
+  if (opts.body) opts.headers["Content-Type"] = "application/json";
+  const res = await fetch(BASE + path, opts);
+  if (res.status === 401 || res.status === 403) {
+    document.getElementById("login").classList.add("show");
+    throw new Error("需要管理密钥");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || data.error || ("HTTP " + res.status));
+  return data;
+}
+
+function approxUSD(v) {
+  if (v === null || v === undefined || !isFinite(v)) return "—";
+  if (v < 10) return "≈$" + Number(v.toPrecision(2)).toString();
+  return "≈$" + Number(v.toPrecision(2)).toLocaleString("en-US");
+}
+function usd(v) { return (v === null || v === undefined) ? "—" : "$" + v.toFixed(v < 10 ? 2 : 1); }
+function pct(v, d) { return (v === null || v === undefined) ? "—" : v.toFixed(d === undefined ? 0 : d) + "%"; }
+function dur(seconds) {
+  if (seconds === null || seconds === undefined || !isFinite(seconds)) return "—";
+  const s = Math.max(0, Math.round(seconds));
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  if (d > 0) return d + "d " + h + "h";
+  if (h > 0) return h + "h " + m + "m";
+  return m + "m";
+}
+function localTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return d.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+function confChip(c) { return el("span", { class: "chip c-" + c }, CONF[c] || c); }
+
+function windowSection(w) {
+  const cur = w.current || {};
+  const est = w.estimate || {};
+  const obs = w.observed || {};
+  const title = w.window === "5h" ? "5 小时窗口" : w.window === "7d" ? "7 天窗口" : w.window + "（模型限额）";
+  const box = el("div", { class: "win" });
+  box.append(el("div", { class: "win-head" }, el("span", { class: "win-name" }, title), confChip(est.confidence || "insufficient")));
+  if (!w.active) {
+    box.append(el("p", { class: "sub" }, "当前没有活动窗口"));
+    return box;
+  }
+  const used = Math.min(100, cur.utilization || 0);
+  box.append(el("div", { class: "bar" }, el("span", { style: "width:" + used + "%" })));
+  const rows = [
+    ["真实剩余", pct(cur.remaining_pct)],
+    ["真实用量", pct(cur.utilization, 1)],
+    ["重置", dur(cur.reset_in_seconds) + " 后"],
+    ["本窗口已观察 Cost", usd(obs.api_equivalent_usd)],
+  ];
+  if (w.scope === "unknown") {
+    rows.push(["容量估算", "窗口范围未知，仅显示用量"]);
+  } else if (est.status === "estimated") {
+    rows.push(["估算完整容量", approxUSD(est.full_capacity_usd)]);
+    rows.push(["估算剩余容量", approxUSD(est.remaining_usd)]);
+    rows.push(["区间 (P25–P75)", approxUSD(est.p25_capacity_usd) + " – " + approxUSD(est.p75_capacity_usd)]);
+  } else {
+    rows.push(["估算完整容量", "数据不足"]);
+    rows.push(["已观察用量变化", pct(est.observed_utilization_span_pct, 1) + " · " + (est.observations || 0) + " 个区间"]);
+  }
+  const b = w.burn || {};
+  if (b.available) {
+    rows.push(["消耗速度", b.utilization_pct_per_hour.toFixed(2) + "%/h · " + usd(b.usd_per_hour) + "/h"]);
+  }
+  const dl = el("dl");
+  for (const [k, v] of rows) dl.append(el("dt", null, k), el("dd", null, v));
+  box.append(dl);
+  if (b.available) {
+    let text;
+    if (b.will_exhaust_before_reset && b.projected_exhaust_at) {
+      text = ["预测：按近期速度约 ", el("b", null, dur((new Date(b.projected_exhaust_at) - Date.now()) / 1000)), " 后耗尽（早于重置）"];
+    } else {
+      const at = Math.min(100, b.projected_utilization_at_reset);
+      text = ["预测：重置时约用到 ", el("b", null, pct(at)), "（剩余约 " + pct(100 - at) + "）"];
+    }
+    box.append(el("p", { class: "proj" }, text));
+  }
+  if (cur.baseline_util > 0 && obs.utilization_observed !== undefined) {
+    box.append(el("p", { class: "proj" }, "首次观测于 " + pct(cur.baseline_util, 1) + "，此前用量未计入本插件 Cost。"));
+  }
+  if (est.reasons && est.reasons.length && est.status !== "estimated") {
+    box.append(el("p", { class: "proj" }, "说明：" + est.reasons.join("；")));
+  }
+  return box;
+}
+
+function accountCard(a) {
+  const name = a.label || a.masked_email || a.id;
+  const card = el("div", { class: "card" });
+  card.append(el("h3", null, el("span", null, name), el("span", { class: "sub" }, a.masked_email && a.label ? a.masked_email : "")));
+  const qf = a.quota_fetch || {};
+  const fetchNote = qf.last_success ? "额度更新于 " + localTime(qf.last_success) : "尚未成功获取额度";
+  card.append(el("p", { class: "sub" }, fetchNote, qf.last_error ? el("span", { class: "err" }, " · " + qf.last_error) : null,
+    a.disabled ? " · 凭证已禁用" : ""));
+  const wins = a.windows || [];
+  if (!wins.length) card.append(el("p", { class: "sub" }, "等待第一个额度样本"));
+  for (const w of wins) card.append(windowSection(w));
+  return card;
+}
+
+async function loadAccounts() {
+  const data = await api("/accounts");
+  accounts = data.accounts || [];
+  const root = document.getElementById("accounts");
+  root.replaceChildren(...(accounts.length ? accounts.map(accountCard) : [el("p", { class: "sub" }, "没有发现 Claude OAuth 凭证")]));
+  const sel = document.getElementById("h-account");
+  const prev = sel.value;
+  sel.replaceChildren(...accounts.map(a => el("option", { value: a.id }, a.label || a.masked_email || a.id)));
+  if (prev) sel.value = prev;
+}
+
+async function loadHistory() {
+  const account = document.getElementById("h-account").value;
+  const tbody = document.getElementById("history");
+  if (!account) { tbody.replaceChildren(); return; }
+  const win = document.getElementById("h-window").value;
+  const data = await api("/history?account=" + encodeURIComponent(account) + "&window=" + encodeURIComponent(win));
+  const rows = (data.cycles || []).map(c => {
+    const top = (c.model_mix || []).slice(0, 2).map(m => m.model + " " + Math.round(m.share * 100) + "%").join(", ");
+    return el("tr", null,
+      el("td", null, localTime(c.cycle_start), c.in_progress ? el("span", { class: "chip", style: "margin-left:6px" }, "进行中") : null),
+      el("td", null, localTime(c.cycle_reset)),
+      el("td", null, pct(c.first_seen_utilization, 1)),
+      el("td", null, pct(c.final_utilization, 1)),
+      el("td", null, usd(c.observed_api_equivalent)),
+      el("td", null, approxUSD(c.implied_100pct_capacity)),
+      el("td", null, confChip(c.confidence || "insufficient")),
+      el("td", null, top || "—"),
+      el("td", null, pct((c.cache_read_ratio || 0) * 100)));
+  });
+  tbody.replaceChildren(...(rows.length ? rows : [el("tr", null, el("td", { colspan: "9" }, "暂无周期"))]));
+}
+
+async function loadStatus() {
+  const s = await api("/status");
+  const cov = s.pricing_coverage || {};
+  const u = s.usage || {};
+  const st = s.storage || {};
+  const items = [
+    ["版本", s.version],
+    ["能力", (s.capabilities || []).join(", ") + "（纯观察）"],
+    ["价格覆盖率", pct((cov.coverage || 0) * 100, 1) + "（未知价格 " + (cov.unpriced_requests || 0) + " 次）"],
+    ["已处理 Claude 请求", u.processed],
+    ["被动额度样本", u.header_quota_samples],
+    ["队列丢弃", u.dropped_queue_full],
+    ["数据库", st.available ? "正常" : ("不可用 " + (st.error || ""))],
+    ["写入错误", st.write_errors || 0],
+    ["额度轮询", (s.config && s.config.quota_polling_enabled ? "每 " + s.config.quota_poll_interval : "关闭")],
+    ["已恢复 panic", s.panics_recovered],
+  ];
+  document.getElementById("status").replaceChildren(...items.map(([k, v]) => el("div", null, el("span", null, k), el("span", null, v === undefined ? "—" : String(v)))));
+}
+
+function setMessage(text, isError) {
+  const m = document.getElementById("message");
+  m.textContent = text || "";
+  m.className = "note" + (isError ? " err" : "");
+}
+
+async function loadAll() {
+  try {
+    await loadAccounts();
+    await loadHistory();
+    await loadStatus();
+    setMessage("更新于 " + new Date().toLocaleTimeString("zh-CN"));
+  } catch (e) { setMessage(e.message, true); }
+}
+
+document.getElementById("reload").addEventListener("click", loadAll);
+document.getElementById("h-account").addEventListener("change", () => loadHistory().catch(e => setMessage(e.message, true)));
+document.getElementById("h-window").addEventListener("change", () => loadHistory().catch(e => setMessage(e.message, true)));
+document.getElementById("refresh").addEventListener("click", async () => {
+  try {
+    const r = await api("/refresh-quota", { method: "POST", body: "{}" });
+    const labels = { scheduled: "已排队", cooldown: "冷却中", backoff: "退避中", in_progress: "进行中", already_scheduled: "已排队" };
+    setMessage((r.results || []).map(x => (labels[x.status] || x.status) + (x.retry_at ? "（" + localTime(x.retry_at) + " 后可再试）" : "")).join("；") || "没有可刷新的凭证");
+    setTimeout(loadAll, 8000);
+  } catch (e) { setMessage(e.message, true); }
+});
+document.getElementById("save-key").addEventListener("click", () => {
+  key = document.getElementById("key").value.trim();
+  try { sessionStorage.setItem(SESSION_KEY, key); } catch (_) {}
+  document.getElementById("login").classList.remove("show");
+  loadAll();
+});
+
+key = readKey();
+if (!key) document.getElementById("login").classList.add("show");
+loadAll();
+setInterval(loadAll, 60000);
+</script>
+</body>
+</html>

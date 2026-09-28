@@ -1,0 +1,100 @@
+=== RUN   TestCaseA_BasicSlope
+--- PASS: TestCaseA_BasicSlope (0.00s)
+=== RUN   TestCaseB_NoUtilizationChange
+--- PASS: TestCaseB_NoUtilizationChange (0.00s)
+=== RUN   TestCaseC_ResetClosesCycle
+--- PASS: TestCaseC_ResetClosesCycle (0.00s)
+=== RUN   TestCaseD_OutlierRejected
+--- PASS: TestCaseD_OutlierRejected (0.00s)
+=== RUN   TestCaseD_EnginePath
+--- PASS: TestCaseD_EnginePath (0.00s)
+=== RUN   TestCaseE_MidCycleStart
+--- PASS: TestCaseE_MidCycleStart (0.00s)
+=== RUN   TestCaseF_UnknownModel
+--- PASS: TestCaseF_UnknownModel (0.00s)
+=== RUN   TestStaleSampleIgnored
+--- PASS: TestStaleSampleIgnored (0.00s)
+=== RUN   TestResetJitterIsSameWindow
+--- PASS: TestResetJitterIsSameWindow (0.00s)
+=== RUN   TestSingleLowSampleNotReset
+--- PASS: TestSingleLowSampleNotReset (0.00s)
+=== RUN   TestSubThresholdDeltasAccumulate
+--- PASS: TestSubThresholdDeltasAccumulate (0.00s)
+=== RUN   TestModelScopedWindowUsesFamilyCost
+--- PASS: TestModelScopedWindowUsesFamilyCost (0.00s)
+=== RUN   TestUnknownScopeNeverEstimates
+--- PASS: TestUnknownScopeNeverEstimates (0.00s)
+=== RUN   TestZeroCostIntervalExcluded
+--- PASS: TestZeroCostIntervalExcluded (0.00s)
+=== RUN   TestInsufficientUntilGates
+--- PASS: TestInsufficientUntilGates (0.00s)
+=== RUN   TestConfidenceLevels
+--- PASS: TestConfidenceLevels (0.00s)
+=== RUN   TestBurnRateProjection
+--- PASS: TestBurnRateProjection (0.00s)
+=== RUN   TestExpiredCycleClosedOnTick
+--- PASS: TestExpiredCycleClosedOnTick (0.00s)
+=== RUN   TestHistoryKeepsAtLeastTwentyCycles
+--- PASS: TestHistoryKeepsAtLeastTwentyCycles (0.00s)
+=== RUN   TestRegistrationIsObserverOnly
+--- PASS: TestRegistrationIsObserverOnly (0.04s)
+=== RUN   TestManagementRegistration
+--- PASS: TestManagementRegistration (0.03s)
+=== RUN   TestManagementRoutes
+--- PASS: TestManagementRoutes (0.04s)
+=== RUN   TestUsageHandleNeverBlocks
+--- PASS: TestUsageHandleNeverBlocks (0.00s)
+=== RUN   TestUsageFiltering
+--- PASS: TestUsageFiltering (0.03s)
+=== RUN   TestPassiveHeaderSamplesFeedEngine
+--- PASS: TestPassiveHeaderSamplesFeedEngine (0.03s)
+=== RUN   TestPanicRecovered
+--- PASS: TestPanicRecovered (0.00s)
+=== RUN   TestNormalizeModelID
+--- PASS: TestNormalizeModelID (0.00s)
+=== RUN   TestCostComputation
+--- PASS: TestCostComputation (0.00s)
+=== RUN   TestResponseModelPreferredForPricing
+--- PASS: TestResponseModelPreferredForPricing (0.00s)
+=== RUN   TestPricePriority
+--- PASS: TestPricePriority (0.00s)
+=== RUN   TestCacheWriteTTL
+--- PASS: TestCacheWriteTTL (0.00s)
+=== RUN   TestDecodeModelsDev
+--- PASS: TestDecodeModelsDev (0.00s)
+=== RUN   TestConfigClampsPollInterval
+--- PASS: TestConfigClampsPollInterval (0.00s)
+=== RUN   TestParseUsageResponse
+--- PASS: TestParseUsageResponse (0.00s)
+=== RUN   TestParseRateLimitHeaders
+--- PASS: TestParseRateLimitHeaders (0.00s)
+=== RUN   TestPollerFetchSuccessAndTokenHandling
+--- PASS: TestPollerFetchSuccessAndTokenHandling (0.00s)
+=== RUN   TestCaseH_RateLimitedKeepsLastKnownGood
+--- PASS: TestCaseH_RateLimitedKeepsLastKnownGood (0.00s)
+=== RUN   TestBackoffGrowsAndCaps
+--- PASS: TestBackoffGrowsAndCaps (0.00s)
+=== RUN   TestManualRefreshCooldownAndDedup
+--- PASS: TestManualRefreshCooldownAndDedup (0.00s)
+=== RUN   TestExpiredTokenNotRefreshed
+--- PASS: TestExpiredTokenNotRefreshed (0.00s)
+=== RUN   TestStartupDelayAndDisabledAccounts
+--- PASS: TestStartupDelayAndDisabledAccounts (0.00s)
+=== RUN   TestPollingDisabled
+--- PASS: TestPollingDisabled (0.00s)
+=== RUN   TestRetryAfterParsing
+--- PASS: TestRetryAfterParsing (0.00s)
+=== RUN   TestSanitizeError
+--- PASS: TestSanitizeError (0.00s)
+=== RUN   TestStoreRoundTripRestoresEngine
+--- PASS: TestStoreRoundTripRestoresEngine (0.05s)
+=== RUN   TestStoreDoesNotPersistSecrets
+--- PASS: TestStoreDoesNotPersistSecrets (0.03s)
+=== RUN   TestCaseG_SQLiteUnavailable
+--- PASS: TestCaseG_SQLiteUnavailable (0.02s)
+=== RUN   TestCaseG_WriteFailureIsContained
+--- PASS: TestCaseG_WriteFailureIsContained (0.03s)
+=== RUN   TestPruneKeepsHistoryLimit
+--- PASS: TestPruneKeepsHistoryLimit (0.04s)
+PASS
+ok  	cpa-claude-quota-estimator	1.414s
