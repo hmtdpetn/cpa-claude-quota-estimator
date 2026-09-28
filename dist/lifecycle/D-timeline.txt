@@ -1,0 +1,8 @@
+[17:43:36] [D] CPA up; plugin loaded+registered
+[17:44:04] [D] quota poll #1 seen at proxy (CONNECTs=1) target=api.anthropic.com:443
+[17:44:08] [D] enabled state: usage processed="processed":2 polling="polling":"active" persistence="persistence":{"mode":"sqlite","state":"ok"} sqlite_fds=3
+[17:44:09] [D] PATCH config quota-polling-enabled=false -> 200
+[17:44:15] [D] after: polling="polling":"polling_off" plugin API=200 sqlite_fds=3 model request=200
+[17:44:18] [D] usage still processed="processed":3
+[18:41:14] [D] t+57m: CONNECTs=1 (1 = no poll after the change) polling="polling":"polling_off"
+[18:41:15] [D] CPA exit code=0 panic/fatal lines=0

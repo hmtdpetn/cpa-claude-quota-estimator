@@ -1,0 +1,18 @@
+[17:43:33] [A] CPA up; plugin loaded+registered
+[17:44:01] [A] quota poll #1 seen at proxy (CONNECTs=1) target=api.anthropic.com:443
+[17:44:06] [A] enabled state: usage processed="processed":2 polling="polling":"active" persistence="persistence":{"mode":"sqlite","state":"ok"} sqlite_fds=3
+[17:44:06] [A] edited config.yaml: plugins.configs.cpa-claude-quota-estimator.enabled -> false
+[17:44:06] [A] CPA reload seen=1; plugin.reconfigure is not sent to disabled plugins
+[17:44:13] [A] after disable: plugin API=404 ui=404 sqlite_fds=3 'plugin unloaded' log lines=0
+[17:44:13] [A] CPA plugin list entry: "id":"cpa-claude-quota-estimator","path":"/CLIProxyAPI/logs/plugins/cpa-claude-quota-estimator.so","configured":true,"registered":false,"enabled":false,"effective_enabled":false
+[17:44:14] [A] 3 model requests while disabled -> HTTP 200 200 200
+[17:44:59] [A] in-flight request #1: CONNECT #1 closed by client while held
+[17:45:02] [A] plugin processed result of in-flight #1 after the change: 'claude quota fetch failed' log lines=1 sqlite_fds=3
+[18:01:10] [A] t+17m since poll #1: CONNECTs=2 fetch-log lines=2 sqlite_fds=3 wal_mtime=17:59:24
+[18:16:16] [A] t+32m since poll #1: CONNECTs=3 fetch-log lines=3 sqlite_fds=3 wal_mtime=18:13:51
+[18:31:02] [A] t+47m since poll #1: CONNECTs=3 fetch-log lines=3 sqlite_fds=3 wal_mtime=18:13:51
+[18:41:07] [A] t+57m since poll #1: CONNECTs=3 fetch-log lines=3 sqlite_fds=3 wal_mtime=18:13:51
+[18:41:07] [A] proxy log: 17:44:01 CONNECT #1 api.anthropic.com:443;17:44:56 CONNECT #1 closed by client while held;17:59:22 CONNECT #2 api.anthropic.com:443;18:13:49 CONNECT #3 api.anthropic.com:443;
+[18:41:08] [A] re-enabled via config.yaml
+[18:41:54] [A] after re-enable: CONNECTs=4 polling="polling":"active" usage processed="processed":2 (2 = only requests sent while enabled)
+[18:41:55] [A] CPA exit code=0 panic/fatal lines=0

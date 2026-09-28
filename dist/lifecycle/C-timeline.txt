@@ -1,0 +1,11 @@
+[17:43:36] [C] CPA up; plugin loaded+registered
+[17:44:04] [C] quota poll #1 seen at proxy (CONNECTs=1) target=api.anthropic.com:443
+[17:44:09] [C] enabled state: usage processed="processed":2 polling="polling":"active" persistence="persistence":{"mode":"sqlite","state":"ok"} sqlite_fds=3
+[17:44:10] [C] files before: cpa-claude-quota-estimator.so cpa-claude-quota-estimator.sqlite cpa-claude-quota-estimator.sqlite-shm cpa-claude-quota-estimator.sqlite-wal  config entry lines=1
+[17:44:10] [C] DELETE -> 200 in 394 ms: {"configured_removed":true,"file_deleted":true,"id":"cpa-claude-quota-estimator","path":"/CLIProxyAPI/logs/plugins/cpa-claude-quota-estimator.so","restart_required":false,"status":"deleted"}
+[17:44:15] [C] after DELETE: 'plugin unloaded' log=1 sqlite_fds=0 plugin API=404 ui=404
+[17:44:15] [C] files after: cpa-claude-quota-estimator.sqlite  config entry lines=0
+[17:44:16] [C] 2 model requests after DELETE -> HTTP 200 200
+[17:45:00] [C] in-flight request #1: CONNECT #1 closed by client while held
+[17:46:01] [C] 60s after in-flight ended: CONNECTs=1 plugin fetch-log lines 0 -> 0 healthz=200 model request=200
+[17:46:02] [C] CPA exit code=0 panic/fatal lines=0
