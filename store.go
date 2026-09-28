@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -181,6 +182,9 @@ type store struct {
 	lastErrorAt  time.Time
 	lastFlushAt  time.Time
 	flushedTotal int64
+
+	flushMu sync.Mutex  // serializes flush and close
+	closed  atomic.Bool // set once; afterwards nothing is buffered or written
 }
 
 func openStore(path string) (*store, error) {
@@ -216,17 +220,45 @@ func openStore(path string) (*store, error) {
 	}, nil
 }
 
+// close flushes once, then closes the database. It is idempotent; after it
+// returns no row is buffered or written again.
 func (s *store) close() {
 	if s == nil || s.db == nil {
 		return
 	}
-	s.flush()
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+	if s.closed.Load() {
+		return
+	}
+	s.flushLocked()
+	s.closed.Store(true)
+	s.mu.Lock()
+	s.events, s.samples, s.obs = nil, nil, nil
+	s.cycles, s.counters, s.fetch = map[int64]cycle{}, map[counterKey]counters{}, map[string]fetchStateRow{}
+	s.prices = nil
+	s.mu.Unlock()
 	_ = s.db.Close()
+}
+
+func (s *store) isClosed() bool { return s != nil && s.closed.Load() }
+
+// failing reports whether the most recent write attempt failed.
+func (s *store) failing() (bool, string) {
+	s.statsMu.Lock()
+	defer s.statsMu.Unlock()
+	if !s.lastErrorAt.IsZero() && s.lastErrorAt.After(s.lastFlushAt) {
+		return true, s.lastError
+	}
+	return false, ""
 }
 
 // ---- sink ------------------------------------------------------------------
 
 func (s *store) saveEvent(ev usageEvent) {
+	if s.closed.Load() {
+		return
+	}
 	s.mu.Lock()
 	if len(s.events) >= maxPendingEvents {
 		s.events = s.events[1:]
@@ -237,6 +269,9 @@ func (s *store) saveEvent(ev usageEvent) {
 }
 
 func (s *store) saveSample(q quotaSample, cycleID int64, c counters, isMilestone bool) {
+	if s.closed.Load() {
+		return
+	}
 	s.mu.Lock()
 	if len(s.samples) >= maxPendingEvents {
 		s.samples = s.samples[1:]
@@ -248,6 +283,9 @@ func (s *store) saveSample(q quotaSample, cycleID int64, c counters, isMilestone
 
 // saveCycle stores a value copy; the latest snapshot per id wins.
 func (s *store) saveCycle(c *cycle) {
+	if s.closed.Load() {
+		return
+	}
 	cp := *c
 	cp.Milestones = nil
 	cp.ModelCost = copyFloatMap(c.ModelCost)
@@ -258,24 +296,36 @@ func (s *store) saveCycle(c *cycle) {
 }
 
 func (s *store) saveObservation(o observation) {
+	if s.closed.Load() {
+		return
+	}
 	s.mu.Lock()
 	s.obs = append(s.obs, o)
 	s.mu.Unlock()
 }
 
 func (s *store) saveCounters(account, scope string, c counters) {
+	if s.closed.Load() {
+		return
+	}
 	s.mu.Lock()
 	s.counters[counterKey{account, scope}] = c
 	s.mu.Unlock()
 }
 
 func (s *store) saveFetchState(account string, row fetchStateRow) {
+	if s.closed.Load() {
+		return
+	}
 	s.mu.Lock()
 	s.fetch[account] = row
 	s.mu.Unlock()
 }
 
 func (s *store) saveSyncedPrices(p map[string]modelPrice, at time.Time) {
+	if s.closed.Load() {
+		return
+	}
 	s.mu.Lock()
 	s.prices = p
 	s.pricesAt = at
@@ -308,6 +358,15 @@ func (s *store) flush() {
 	if s == nil || s.db == nil {
 		return
 	}
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+	if s.closed.Load() {
+		return
+	}
+	s.flushLocked()
+}
+
+func (s *store) flushLocked() {
 	s.mu.Lock()
 	events, samples, obs := s.events, s.samples, s.obs
 	cycles, ctrs, fetch := s.cycles, s.counters, s.fetch

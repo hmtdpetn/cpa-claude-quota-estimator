@@ -2,17 +2,18 @@ dlsym cliproxy_plugin_init                                 OK
 cliproxy_plugin_init returns 0                             OK
 plugin abi_version == 1                                    OK
 plugin.register ok                                         OK
+  metadata GitHubRepository non-empty (CPA validPlugin)    OK
   usage_plugin=true                                        OK
   management_api=true                                      OK
   scheduler/router/executor/interceptor all false          OK
 management.register lists routes and /ui resource          OK
-usage.handle average latency: 0.6 us/call over 20000 calls
+usage.handle average latency: 0.9 us/call over 20000 calls
 usage.handle acknowledges fast (< 200 us avg)              OK
 management.handle /status ok                               OK
 management.handle /accounts masks email                    OK
 resource /ui served                                        OK
 unknown method answered with error envelope                OK
 usage.handle after shutdown still acknowledged             OK
-RSS kB: before dlopen 1024, after register 9216, after 20000 events 19060
+RSS kB: before dlopen 1024, after register 9216, after 20000 events 18808
 host callbacks made: 1
 SMOKE PASSED

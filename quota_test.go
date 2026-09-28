@@ -78,14 +78,14 @@ const usageBody = `{
 
 func testPoller(host *fakeHost, cfg pluginConfig) (*quotaPoller, *[]quotaSample) {
 	var got []quotaSample
-	p := newQuotaPoller(host, cfg, func(s []quotaSample) { got = append(got, s...) }, nil)
+	p := newQuotaPoller(host, cfg, func(b quotaBatch) { got = append(got, b.Samples...) }, nil)
 	p.started = t0.Add(-time.Hour)
 	p.now = func() time.Time { return t0 }
 	return p, &got
 }
 
 func TestParseUsageResponse(t *testing.T) {
-	samples, err := parseUsageResponse("a", []byte(usageBody), t0)
+	samples, _, err := parseUsageResponse("a", []byte(usageBody), t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,10 +102,10 @@ func TestParseUsageResponse(t *testing.T) {
 	if byWin["5h"].ResetsAt.UTC().Hour() != 15 || byWin["5h"].Source != "poll" {
 		t.Fatalf("reset parsed wrong: %+v", byWin["5h"])
 	}
-	if _, err := parseUsageResponse("a", []byte(`{"x":1}`), t0); err == nil {
+	if _, _, err := parseUsageResponse("a", []byte(`{"x":1}`), t0); err == nil {
 		t.Fatalf("expected error for response without windows")
 	}
-	idle, err := parseUsageResponse("a", []byte(`{"five_hour":{"utilization":0,"resets_at":null}}`), t0)
+	idle, _, err := parseUsageResponse("a", []byte(`{"five_hour":{"utilization":0,"resets_at":null}}`), t0)
 	if err != nil || len(idle) != 1 || !idle[0].ResetsAt.IsZero() {
 		t.Fatalf("idle window = %+v, %v", idle, err)
 	}
@@ -121,7 +121,7 @@ func TestParseRateLimitHeaders(t *testing.T) {
 	h.Set("Anthropic-Ratelimit-Unified-Status", "allowed")
 	h.Set("Anthropic-Ratelimit-Unified-Nothing-Utilization", "0.5") // no reset: ignored
 	h.Set("Set-Cookie", "session=secret")
-	s := parseRateLimitHeaders("a", h, t0)
+	s, _ := parseRateLimitHeaders("a", h, t0)
 	if len(s) != 2 {
 		t.Fatalf("samples = %+v", s)
 	}
@@ -169,8 +169,8 @@ func TestCaseH_RateLimitedKeepsLastKnownGood(t *testing.T) {
 	r := newRuntime(host)
 	r.eng = newEngine(engineConfigFrom(defaultConfig()), nil)
 	p, _ := testPoller(host, defaultConfig())
-	p.deliver = func(s []quotaSample) {
-		for _, x := range s {
+	p.deliver = func(b quotaBatch) {
+		for _, x := range b.Samples {
 			r.eng.observeQuota(x)
 		}
 	}

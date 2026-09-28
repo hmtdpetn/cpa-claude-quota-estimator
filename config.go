@@ -17,6 +17,8 @@ type pluginConfig struct {
 	QuotaPollInterval     time.Duration
 	QuotaManualCooldown   time.Duration
 	QuotaStartupDelay     time.Duration
+	QuotaIdleStop         time.Duration // pause scheduled polls after this long without usage or management activity
+	Enabled               bool          // host-owned; false pauses all outbound polling
 	QuotaUserAgent        string
 	QuotaPollingEnabled   bool
 	PassiveHeaderSamples  bool
@@ -55,6 +57,8 @@ type rawConfig struct {
 	QuotaPollInterval     string              `yaml:"quota-poll-interval"`
 	QuotaManualCooldown   string              `yaml:"quota-manual-cooldown"`
 	QuotaStartupDelay     string              `yaml:"quota-startup-delay"`
+	QuotaIdleStop         string              `yaml:"quota-poll-idle-stop"`
+	Enabled               *bool               `yaml:"enabled"`
 	QuotaUserAgent        string              `yaml:"quota-user-agent"`
 	QuotaPollingEnabled   *bool               `yaml:"quota-polling-enabled"`
 	PassiveHeaderSamples  *bool               `yaml:"passive-header-samples"`
@@ -87,6 +91,8 @@ func defaultConfig() pluginConfig {
 		QuotaPollInterval:     30 * time.Minute,
 		QuotaManualCooldown:   5 * time.Minute,
 		QuotaStartupDelay:     2 * time.Minute,
+		QuotaIdleStop:         2 * time.Hour,
+		Enabled:               true,
 		QuotaUserAgent:        "claude-code/2.1.0",
 		QuotaPollingEnabled:   true,
 		PassiveHeaderSamples:  true,
@@ -142,6 +148,10 @@ func parseConfig(raw []byte) (pluginConfig, []string, error) {
 	dur("quota-poll-interval", rc.QuotaPollInterval, &cfg.QuotaPollInterval, minPollInterval, 24*time.Hour)
 	dur("quota-manual-cooldown", rc.QuotaManualCooldown, &cfg.QuotaManualCooldown, minManualCooldown, 24*time.Hour)
 	dur("quota-startup-delay", rc.QuotaStartupDelay, &cfg.QuotaStartupDelay, 30*time.Second, time.Hour)
+	dur("quota-poll-idle-stop", rc.QuotaIdleStop, &cfg.QuotaIdleStop, 30*time.Minute, 7*24*time.Hour)
+	if rc.Enabled != nil {
+		cfg.Enabled = *rc.Enabled
+	}
 	dur("lookback-5h", rc.Lookback5h, &cfg.Lookback5h, 5*time.Hour, 30*24*time.Hour)
 	dur("lookback-7d", rc.Lookback7d, &cfg.Lookback7d, 7*24*time.Hour, 180*24*time.Hour)
 	dur("models-dev-sync-interval", rc.ModelsDevSyncInterval, &cfg.ModelsDevSyncInterval, 6*time.Hour, 30*24*time.Hour)
@@ -270,6 +280,7 @@ func configFields() []configField {
 		{Name: "quota-poll-interval", Type: "string", Description: "Per-credential quota poll interval. Default 30m, minimum 15m."},
 		{Name: "quota-manual-cooldown", Type: "string", Description: "Minimum gap between manual refreshes of one credential. Default 5m, minimum 2m."},
 		{Name: "quota-startup-delay", Type: "string", Description: "Delay before the first poll after CPA starts. Default 2m."},
+		{Name: "quota-poll-idle-stop", Type: "string", Description: "Pause scheduled quota polls after this long without usage events or management requests (CPA does not notify plugins it disables). Default 2h, minimum 30m."},
 		{Name: "quota-user-agent", Type: "string", Description: "User-Agent sent to the quota endpoint. Default claude-code/2.1.0."},
 		{Name: "passive-header-samples", Type: "boolean", Description: "Use anthropic-ratelimit-unified-* headers already present on real Claude responses as free quota samples. Default true."},
 		{Name: "include-api-key-credentials", Type: "boolean", Description: "Also record Claude API-key credentials (they have no subscription quota). Default false."},

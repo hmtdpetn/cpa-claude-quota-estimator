@@ -1,0 +1,39 @@
+== start mock upstream and CPA
+PASS  CPA healthz (200)
+PASS  dlopen + init (plugin loaded) (1)
+PASS  plugin.register accepted (plugin registered) (1)
+PASS  no invalid-metadata warning (0)
+PASS  no plugin error/panic in log (0)
+== management resource and auth
+PASS  UI resource served (200)
+PASS  UI is the plugin page (1)
+PASS  management without key rejected (401)
+PASS  management with wrong key rejected (401)
+PASS  management with key accepted (200)
+PASS  persistence ok/sqlite (1)
+PASS  CPA lists resource route (2001)
+== usage.handle end to end through real CPA (mock upstream)
+PASS  requests processed by plugin ("processed":6)
+PASS  passive header samples from real CPA ResponseHeaders ("header_quota_samples":12)
+PASS  5h utilization from headers (0.10 -> 0.15) ("utilization":15)
+PASS  7d utilization from headers (0.25) ("utilization":25)
+PASS  estimate formed (5 x 1% at $0.0930) ("full_capacity_usd":9.300)
+   observed cost (5h window): "api_equivalent_usd":0.558009
+== reconfigure through CPA management API
+PASS  PATCH plugin config (200)
+PASS  reconfigure applied in place ("quota_poll_interval":"45m0s")
+== disable / enable
+PASS  disable (200)
+PASS  routes gone while disabled (404)
+PASS  CPA healthy while disabled (200)
+PASS  enable (200)
+PASS  routes back after enable (200)
+== unload (CPA calls plugin shutdown, then dlclose on a NODELETE library)
+PASS  unload via CPA (200)
+PASS  plugin unloaded logged (1)
+PASS  CPA healthy after unload (200)
+PASS  CPA still serves requests after unload (200)
+== CPA exit
+PASS  CPA exit code (0)
+PASS  no panic/fatal in full CPA log (0)
+== integration result: 30 passed, 0 failed

@@ -59,6 +59,7 @@ th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
 #login.show { display: block; }
 .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 18px; font-size: 13px; }
 .kv div span:first-child { color: var(--muted); margin-right: 6px; }
+.banner { margin-top: 16px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, var(--panel)); font-weight: 500; }
 </style>
 </head>
 <body>
@@ -83,6 +84,7 @@ th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
     <p class="note">密钥仅保存在本标签页的 sessionStorage 中。</p>
   </section>
 
+  <div id="persistence" class="banner" hidden></div>
   <p id="message" class="note"></p>
   <div id="accounts" class="grid"></div>
 
@@ -262,8 +264,19 @@ function accountCard(a) {
   return card;
 }
 
+function showPersistence(p) {
+  const box = document.getElementById("persistence");
+  if (p && p.state && p.state !== "ok") {
+    box.textContent = "持久化状态：" + p.state + " · 模式：" + p.mode + (p.warning ? " — " + p.warning : "") + (p.reason ? "（" + p.reason + "）" : "");
+    box.hidden = false;
+  } else {
+    box.hidden = true;
+  }
+}
+
 async function loadAccounts() {
   const data = await api("/accounts");
+  showPersistence(data.persistence);
   accounts = data.accounts || [];
   const root = document.getElementById("accounts");
   root.replaceChildren(...(accounts.length ? accounts.map(accountCard) : [el("p", { class: "sub" }, "没有发现 Claude OAuth 凭证")]));
@@ -307,7 +320,7 @@ async function loadStatus() {
     ["已处理 Claude 请求", u.processed],
     ["被动额度样本", u.header_quota_samples],
     ["队列丢弃", u.dropped_queue_full],
-    ["数据库", st.available ? "正常" : ("不可用 " + (st.error || ""))],
+    ["持久化", s.persistence ? (s.persistence.state + " / " + s.persistence.mode) : "—"],
     ["写入错误", st.write_errors || 0],
     ["额度轮询", (s.config && s.config.quota_polling_enabled ? "每 " + s.config.quota_poll_interval : "关闭")],
     ["已恢复 panic", s.panics_recovered],

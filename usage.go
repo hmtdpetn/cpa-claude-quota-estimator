@@ -11,13 +11,14 @@ import (
 )
 
 type usageStats struct {
-	accepted     atomic.Int64
-	dropped      atomic.Int64
-	ignored      atomic.Int64
-	decodeErrors atomic.Int64
-	processed    atomic.Int64
-	headerSample atomic.Int64
-	unpriced     atomic.Int64
+	accepted       atomic.Int64
+	dropped        atomic.Int64
+	ignored        atomic.Int64
+	decodeErrors   atomic.Int64
+	processed      atomic.Int64
+	headerSample   atomic.Int64
+	headerRejected atomic.Int64
+	unpriced       atomic.Int64
 }
 
 // enqueueUsage runs on the host's shared usage dispatcher thread. It must
@@ -132,9 +133,14 @@ func (r *runtime) processUsage(raw []byte) {
 	// Header samples describe the credential state when this response
 	// started, so they are applied before this request's own cost.
 	if cfg.PassiveHeaderSamples {
-		for _, s := range parseRateLimitHeaders(rec.AuthIndex, rec.ResponseHeaders, ev.At) {
+		samples, rejects := parseRateLimitHeaders(rec.AuthIndex, rec.ResponseHeaders, ev.At)
+		for _, s := range samples {
 			r.eng.observeQuota(s)
 			r.usage.headerSample.Add(1)
+		}
+		for _, rj := range rejects {
+			r.eng.noteReject(rj)
+			r.usage.headerRejected.Add(1)
 		}
 	}
 	r.eng.recordUsage(ev)

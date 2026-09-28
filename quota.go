@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,6 +24,10 @@ const (
 	tokenExpirySkew  = time.Minute
 	expiredRetry     = 5 * time.Minute
 )
+
+// quotaRequestHeaderNames lists every header sent to the quota endpoint.
+// Values are built per request; the Authorization value is never stored.
+var quotaRequestHeaderNames = []string{"Authorization", "Accept", "anthropic-beta", "User-Agent"}
 
 // hostClient is the subset of host callbacks the plugin uses. The cgo
 // implementation lives in abi.go; tests use a fake.
@@ -39,6 +44,7 @@ type accountInfo struct {
 	Label       string
 	Disabled    bool
 	Status      string
+	LastRefresh time.Time
 }
 
 type fetchState struct {
@@ -46,6 +52,16 @@ type fetchState struct {
 	InFlight   bool
 	LastManual time.Time
 	Forced     bool
+
+	// Auth rejections (401/403) back off separately and are retried as soon
+	// as CPA reports a newer credential refresh than the rejected one.
+	AuthFailures        int
+	AuthRejectedRefresh time.Time
+}
+
+type quotaBatch struct {
+	Samples []quotaSample
+	Rejects []sampleReject
 }
 
 type quotaPoller struct {
@@ -57,13 +73,17 @@ type quotaPoller struct {
 	listedAt  time.Time
 	listError string
 	state     map[string]*fetchState
-	deliver   func([]quotaSample)
+	deliver   func(quotaBatch)
 	persist   func(account string, row fetchStateRow)
 	now       func() time.Time
 	trigger   chan struct{}
+	stopped   atomic.Bool
+	stopCh    chan struct{}
+	activity  func() time.Time // last usage or management activity; nil disables idle gating
+	stopOnce  sync.Once
 }
 
-func newQuotaPoller(host hostClient, cfg pluginConfig, deliver func([]quotaSample), persist func(string, fetchStateRow)) *quotaPoller {
+func newQuotaPoller(host hostClient, cfg pluginConfig, deliver func(quotaBatch), persist func(string, fetchStateRow)) *quotaPoller {
 	return &quotaPoller{
 		host:     host,
 		cfg:      cfg,
@@ -74,7 +94,15 @@ func newQuotaPoller(host hostClient, cfg pluginConfig, deliver func([]quotaSampl
 		persist:  persist,
 		now:      time.Now,
 		trigger:  make(chan struct{}, 1),
+		stopCh:   make(chan struct{}),
 	}
+}
+
+// stop makes the poller inert: no further host callbacks are issued, even by
+// a fetch that is already running.
+func (p *quotaPoller) stop() {
+	p.stopped.Store(true)
+	p.stopOnce.Do(func() { close(p.stopCh) })
 }
 
 func (p *quotaPoller) setConfig(cfg pluginConfig) {
@@ -111,6 +139,9 @@ func maskEmail(email string) string {
 // refreshAccounts re-reads the Claude OAuth credential inventory. Raw auth
 // JSON is never requested here; only runtime metadata.
 func (p *quotaPoller) refreshAccounts(force bool) {
+	if p.stopped.Load() {
+		return
+	}
 	p.mu.Lock()
 	fresh := !force && !p.listedAt.IsZero() && p.now().Sub(p.listedAt) < authListCacheTTL
 	p.mu.Unlock()
@@ -151,6 +182,7 @@ func (p *quotaPoller) refreshAccounts(force bool) {
 			Label:       label,
 			Disabled:    e.Disabled || e.Unavailable,
 			Status:      e.Status,
+			LastRefresh: e.LastRefresh,
 		}
 	}
 	p.accounts = next
@@ -184,9 +216,47 @@ func (p *quotaPoller) stateFor(account string) *fetchState {
 	return st
 }
 
-// dueAccounts lists accounts whose next poll time has passed. Must hold p.mu.
+// credentialRefreshedSinceRejection reports whether CPA refreshed the
+// credential after it was rejected, so an early retry can use the new token.
+func credentialRefreshedSinceRejection(st *fetchState, info accountInfo) bool {
+	return st.AuthFailures > 0 && !info.LastRefresh.IsZero() && info.LastRefresh.After(st.AuthRejectedRefresh)
+}
+
+// idleLocked reports whether scheduled polling is paused for inactivity.
+// CPA does not call shutdown or reconfigure when it disables a plugin; it
+// only stops routing usage and management calls to it. Pausing after a period
+// without either keeps a disabled plugin from polling Anthropic indefinitely.
+func (p *quotaPoller) idleLocked(now time.Time) bool {
+	if p.activity == nil {
+		return false
+	}
+	last := p.activity()
+	return last.IsZero() || now.Sub(last) > p.cfg.QuotaIdleStop
+}
+
+// pollingState summarizes why scheduled polls run or not.
+func (p *quotaPoller) pollingState() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case p.stopped.Load():
+		return "stopped"
+	case !p.cfg.Enabled:
+		return "disabled_by_config"
+	case !p.cfg.QuotaPollingEnabled:
+		return "polling_off"
+	case p.idleLocked(p.now()):
+		return "idle_paused"
+	}
+	return "active"
+}
+
+// dueAccountsLocked lists accounts whose next poll time has passed.
 func (p *quotaPoller) dueAccountsLocked(now time.Time) []string {
 	var due []string
+	if !p.cfg.Enabled {
+		return nil
+	}
 	if now.Before(p.started.Add(p.cfg.QuotaStartupDelay)) {
 		// Startup delay applies to scheduled polls only; forced manual
 		// refreshes are still honoured.
@@ -212,7 +282,11 @@ func (p *quotaPoller) dueAccountsLocked(now time.Time) []string {
 			due = append(due, account)
 			continue
 		}
-		if !p.cfg.QuotaPollingEnabled {
+		if !p.cfg.QuotaPollingEnabled || p.idleLocked(now) {
+			continue
+		}
+		if credentialRefreshedSinceRejection(st, info) {
+			due = append(due, account)
 			continue
 		}
 		if now.Before(st.NextAllowed) {
@@ -230,11 +304,17 @@ func (p *quotaPoller) dueAccountsLocked(now time.Time) []string {
 // runOnce polls every due account sequentially: never more than one request
 // to the quota endpoint is outstanding.
 func (p *quotaPoller) runOnce() {
+	if p.stopped.Load() {
+		return
+	}
 	p.refreshAccounts(false)
 	p.mu.Lock()
 	due := p.dueAccountsLocked(p.now())
 	p.mu.Unlock()
 	for _, account := range due {
+		if p.stopped.Load() {
+			return
+		}
 		p.fetchAccount(account)
 	}
 }
@@ -248,6 +328,9 @@ type refreshResult struct {
 // requestRefresh marks accounts for an early poll, subject to the manual
 // cooldown, any Retry-After/backoff window, and in-flight deduplication.
 func (p *quotaPoller) requestRefresh(account string) []refreshResult {
+	if p.stopped.Load() {
+		return []refreshResult{{Account: account, Status: "stopped"}}
+	}
 	p.refreshAccounts(false)
 	p.mu.Lock()
 	now := p.now()
@@ -302,52 +385,63 @@ func (p *quotaPoller) requestRefresh(account string) []refreshResult {
 type authCredential struct {
 	AccessToken string `json:"access_token"`
 	Expired     string `json:"expired"`
-	Disabled    bool   `json:"disabled"`
+}
+
+type fetchOutcome struct {
+	batch  quotaBatch
+	status int
+	retry  time.Duration
+	err    error
+	kind   string
 }
 
 func (p *quotaPoller) fetchAccount(account string) {
 	p.mu.Lock()
 	st := p.stateFor(account)
-	if st.InFlight {
+	if st.InFlight || p.stopped.Load() {
 		p.mu.Unlock()
 		return
 	}
 	st.InFlight = true
 	st.Forced = false
 	cfg := p.cfg
+	refreshSeen := p.accounts[account].LastRefresh
 	p.mu.Unlock()
 
-	type outcome struct {
-		samples []quotaSample
-		status  int
-		retry   time.Duration
-		err     error
-		kind    string
-	}
-	done := make(chan outcome, 1)
+	done := make(chan fetchOutcome, 1)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				done <- outcome{err: fmt.Errorf("panic: %v", r), kind: "internal"}
+				done <- fetchOutcome{err: fmt.Errorf("panic: %v", r), kind: "internal"}
 			}
 		}()
-		samples, status, retry, kind, err := p.fetchOnce(account, cfg)
-		done <- outcome{samples, status, retry, err, kind}
+		done <- p.fetchOnce(account, cfg)
 	}()
 
-	var out outcome
+	var out fetchOutcome
 	select {
+	case <-p.stopCh:
+		// Shutdown does not wait for a host call that is already running; its
+		// result is discarded and no further callback follows it.
+		return
 	case out = <-done:
 	case <-time.After(fetchTimeout):
-		out = outcome{err: errors.New("quota request timed out"), kind: "timeout"}
+		out = fetchOutcome{err: errors.New("quota request timed out"), kind: "timeout"}
 		// The host call cannot be cancelled; keep InFlight until it returns so
 		// no second request is started for this account.
 		go func() {
+			defer func() { _ = recover() }()
 			<-done
 			p.mu.Lock()
 			p.stateFor(account).InFlight = false
 			p.mu.Unlock()
 		}()
+	}
+	if out.kind == "stopped" {
+		p.mu.Lock()
+		p.stateFor(account).InFlight = false
+		p.mu.Unlock()
+		return
 	}
 
 	now := p.now()
@@ -361,14 +455,26 @@ func (p *quotaPoller) fetchAccount(account string) {
 	switch {
 	case out.err == nil:
 		st.Failures = 0
+		st.AuthFailures = 0
 		st.LastSuccess = now
 		st.LastError = ""
 		st.NextAllowed = now.Add(cfg.QuotaPollInterval)
 	case out.kind == "token_expired":
 		st.LastError = "token_expired_waiting_for_cpa_refresh"
 		st.NextAllowed = now.Add(minDuration(expiredRetry, cfg.QuotaPollInterval))
-	case out.kind == "auth_rejected" || out.kind == "credential":
-		// Not a rate signal: retry at the normal cadence, no escalation.
+	case out.kind == "auth_rejected":
+		// 401/403: the credential, not the endpoint, is the problem. Back off
+		// from the poll interval doubling to 6h, but retry immediately once CPA
+		// refreshes the credential. Last-known-good samples are untouched.
+		st.AuthFailures++
+		st.AuthRejectedRefresh = refreshSeen
+		delay := cfg.QuotaPollInterval * time.Duration(1<<uint(minInt(st.AuthFailures-1, 10)))
+		if delay > backoffMax {
+			delay = backoffMax
+		}
+		st.LastError = sanitizeError(out.err)
+		st.NextAllowed = now.Add(delay)
+	case out.kind == "credential":
 		st.LastError = sanitizeError(out.err)
 		st.NextAllowed = now.Add(cfg.QuotaPollInterval)
 	default:
@@ -386,11 +492,14 @@ func (p *quotaPoller) fetchAccount(account string) {
 	row := st.fetchStateRow
 	p.mu.Unlock()
 
+	if p.stopped.Load() {
+		return
+	}
 	if p.persist != nil {
 		p.persist(account, row)
 	}
-	if len(out.samples) > 0 && p.deliver != nil {
-		p.deliver(out.samples)
+	if (len(out.batch.Samples) > 0 || len(out.batch.Rejects) > 0) && p.deliver != nil {
+		p.deliver(out.batch)
 	}
 	if out.err != nil && p.host != nil {
 		p.host.log("warn", "claude quota fetch failed", map[string]any{
@@ -399,26 +508,32 @@ func (p *quotaPoller) fetchAccount(account string) {
 	}
 }
 
-// fetchOnce reads the credential through the host, calls the quota endpoint
-// through host.http.do, and parses the windows. The access token only lives
-// in local variables of this function.
-func (p *quotaPoller) fetchOnce(account string, cfg pluginConfig) ([]quotaSample, int, time.Duration, string, error) {
+// fetchOnce reads the current credential from the host (so a token CPA just
+// refreshed is picked up), calls the quota endpoint through host.http.do,
+// and parses the windows. The access token only lives in local variables.
+func (p *quotaPoller) fetchOnce(account string, cfg pluginConfig) fetchOutcome {
+	if p.stopped.Load() {
+		return fetchOutcome{kind: "stopped"}
+	}
 	raw, err := p.host.getAuthJSON(account)
 	if err != nil {
-		return nil, 0, 0, "credential", fmt.Errorf("read credential: %s", sanitizeError(err))
+		return fetchOutcome{kind: "credential", err: fmt.Errorf("read credential: %s", sanitizeError(err))}
 	}
 	var cred authCredential
 	if err := json.Unmarshal(raw, &cred); err != nil {
-		return nil, 0, 0, "credential", errors.New("credential JSON is not an object")
+		return fetchOutcome{kind: "credential", err: errors.New("credential JSON is not an object")}
 	}
 	if strings.TrimSpace(cred.AccessToken) == "" {
-		return nil, 0, 0, "credential", errors.New("credential has no access_token")
+		return fetchOutcome{kind: "credential", err: errors.New("credential has no access_token")}
 	}
 	if exp := strings.TrimSpace(cred.Expired); exp != "" {
 		if t, err := time.Parse(time.RFC3339, exp); err == nil && p.now().Add(tokenExpirySkew).After(t) {
 			// CPA refreshes tokens itself; this plugin must never rotate them.
-			return nil, 0, 0, "token_expired", errors.New("access token expired")
+			return fetchOutcome{kind: "token_expired", err: errors.New("access token expired")}
 		}
+	}
+	if p.stopped.Load() {
+		return fetchOutcome{kind: "stopped"}
 	}
 	resp, err := p.host.doHTTP(hostHTTPRequest{
 		Method: http.MethodGet,
@@ -432,108 +547,26 @@ func (p *quotaPoller) fetchOnce(account string, cfg pluginConfig) ([]quotaSample
 	})
 	cred.AccessToken = ""
 	if err != nil {
-		return nil, 0, 0, "transport", fmt.Errorf("request failed: %s", sanitizeError(err))
+		return fetchOutcome{kind: "transport", err: fmt.Errorf("request failed: %s", sanitizeError(err))}
 	}
 	now := p.now()
 	switch {
 	case resp.StatusCode == http.StatusOK:
-		samples, perr := parseUsageResponse(account, resp.Body, now)
+		samples, rejects, perr := parseUsageResponse(account, resp.Body, now)
 		if perr != nil {
-			return nil, resp.StatusCode, 0, "parse", perr
+			return fetchOutcome{status: resp.StatusCode, kind: "parse", err: perr}
 		}
-		return samples, resp.StatusCode, 0, "", nil
+		return fetchOutcome{status: resp.StatusCode, batch: quotaBatch{samples, rejects}}
 	case resp.StatusCode == http.StatusTooManyRequests:
-		return nil, resp.StatusCode, parseRetryAfter(resp.Headers.Get("Retry-After"), now), "rate_limited", errors.New("quota endpoint rate limited (429)")
+		return fetchOutcome{status: resp.StatusCode, retry: parseRetryAfter(resp.Headers.Get("Retry-After"), now),
+			kind: "rate_limited", err: errors.New("quota endpoint rate limited (429)")}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, resp.StatusCode, 0, "auth_rejected", fmt.Errorf("quota endpoint rejected credential (%d)", resp.StatusCode)
+		return fetchOutcome{status: resp.StatusCode, kind: "auth_rejected",
+			err: fmt.Errorf("quota endpoint rejected credential (%d)", resp.StatusCode)}
 	default:
-		return nil, resp.StatusCode, parseRetryAfter(resp.Headers.Get("Retry-After"), now), "http", fmt.Errorf("quota endpoint returned %d", resp.StatusCode)
+		return fetchOutcome{status: resp.StatusCode, retry: parseRetryAfter(resp.Headers.Get("Retry-After"), now),
+			kind: "http", err: fmt.Errorf("quota endpoint returned %d", resp.StatusCode)}
 	}
-}
-
-// parseUsageResponse accepts any top-level object that carries a numeric
-// "utilization" (percent) and an optional "resets_at" (RFC 3339 or null).
-func parseUsageResponse(account string, body []byte, now time.Time) ([]quotaSample, error) {
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(body, &root); err != nil {
-		return nil, errors.New("quota response is not a JSON object")
-	}
-	var out []quotaSample
-	keys := make([]string, 0, len(root))
-	for k := range root {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		var w struct {
-			Utilization *float64 `json:"utilization"`
-			ResetsAt    *string  `json:"resets_at"`
-		}
-		if json.Unmarshal(root[key], &w) != nil || w.Utilization == nil {
-			continue
-		}
-		u := *w.Utilization
-		if math.IsNaN(u) || math.IsInf(u, 0) || u < 0 {
-			continue
-		}
-		s := quotaSample{Account: account, Window: canonicalWindow(key), Util: u, At: now, Source: "poll"}
-		if w.ResetsAt != nil && strings.TrimSpace(*w.ResetsAt) != "" {
-			t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*w.ResetsAt))
-			if err != nil {
-				continue
-			}
-			s.ResetsAt = t
-		}
-		out = append(out, s)
-	}
-	if len(out) == 0 {
-		return nil, errors.New("quota response contains no utilization windows")
-	}
-	return out, nil
-}
-
-var unifiedUtilHeader = regexp.MustCompile(`^anthropic-ratelimit-unified-([a-z0-9_]+)-utilization$`)
-
-// parseRateLimitHeaders extracts passive samples from the headers CPA hands
-// to usage.handle. Header utilization is a 0..1 fraction; resets are unix
-// seconds. A window without a valid reset time is ignored.
-func parseRateLimitHeaders(account string, h map[string][]string, at time.Time) []quotaSample {
-	if len(h) == 0 {
-		return nil
-	}
-	lower := make(map[string]string, len(h))
-	for k, v := range h {
-		if len(v) > 0 {
-			lower[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v[len(v)-1])
-		}
-	}
-	var out []quotaSample
-	for name, value := range lower {
-		m := unifiedUtilHeader.FindStringSubmatch(name)
-		if m == nil {
-			continue
-		}
-		claim := m[1]
-		u, err := strconv.ParseFloat(value, 64)
-		if err != nil || math.IsNaN(u) || math.IsInf(u, 0) || u < 0 || u > 10 {
-			continue
-		}
-		resetRaw := lower["anthropic-ratelimit-unified-"+claim+"-reset"]
-		sec, err := strconv.ParseFloat(resetRaw, 64)
-		if err != nil || sec <= 0 {
-			continue
-		}
-		out = append(out, quotaSample{
-			Account:  account,
-			Window:   canonicalWindow(claim),
-			Util:     u * 100,
-			ResetsAt: time.Unix(int64(sec), 0),
-			At:       at,
-			Source:   "header",
-		})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Window < out[j].Window })
-	return out
 }
 
 func parseRetryAfter(raw string, now time.Time) time.Duration {
@@ -583,11 +616,12 @@ func (p *quotaPoller) snapshot(account string) map[string]any {
 		return map[string]any{"status": "never_polled"}
 	}
 	out := map[string]any{
-		"in_flight":   st.InFlight,
-		"scheduled":   st.Forced,
-		"failures":    st.Failures,
-		"last_status": st.LastStatus,
-		"last_error":  st.LastError,
+		"in_flight":     st.InFlight,
+		"scheduled":     st.Forced,
+		"failures":      st.Failures,
+		"auth_failures": st.AuthFailures,
+		"last_status":   st.LastStatus,
+		"last_error":    st.LastError,
 	}
 	for k, t := range map[string]time.Time{"last_attempt": st.LastAttempt, "last_success": st.LastSuccess, "next_allowed": st.NextAllowed, "last_manual": st.LastManual} {
 		if t.IsZero() {

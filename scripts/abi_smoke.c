@@ -81,6 +81,7 @@ int main(int argc, char** argv) {
 	snprintf(cfg, sizeof cfg, "{\"config_yaml\":\"ZGF0YWJhc2UtcGF0aDogL3RtcC9zbW9rZS9xLnNxbGl0ZQpxdW90YS1zdGFydHVwLWRlbGF5OiAzMHMK\",\"schema_version\":6}");
 	char* s = call("plugin.register", cfg, &rc);
 	fails += expect("plugin.register ok", rc == 0 && strstr(s, "\"ok\":true") != NULL);
+	fails += expect("  metadata GitHubRepository non-empty (CPA validPlugin)", strstr(s, "\"GitHubRepository\":\"\"") == NULL);
 	fails += expect("  usage_plugin=true", strstr(s, "\"usage_plugin\":true") != NULL);
 	fails += expect("  management_api=true", strstr(s, "\"management_api\":true") != NULL);
 	fails += expect("  scheduler/router/executor/interceptor all false",

@@ -136,11 +136,46 @@ type windowKey struct {
 }
 
 type windowState struct {
-	cur        *cycle
-	last       quotaSample
-	hasSample  bool
-	stale      int
-	lastSource string
+	cur       *cycle
+	last      quotaSample
+	hasSample bool
+	bySource  map[string]quotaSample
+	rejects   map[string]int
+}
+
+func (st *windowState) accept(s quotaSample) {
+	st.last, st.hasSample = s, true
+	if st.bySource == nil {
+		st.bySource = map[string]quotaSample{}
+	}
+	st.bySource[s.Source] = s
+}
+
+func (st *windowState) reject(reason string) {
+	if st.rejects == nil {
+		st.rejects = map[string]int{}
+	}
+	st.rejects[reason]++
+}
+
+// scaleMismatchMaxAge bounds how old a sample of the other source may be to
+// serve as a unit cross-check.
+const scaleMismatchMaxAge = 30 * time.Minute
+
+// noteReject records a sample rejected by a parser so the UI can show it.
+func (e *engine) noteReject(r sampleReject) {
+	if r.Account == "" || r.Window == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	key := windowKey{r.Account, r.Window}
+	st := e.windows[key]
+	if st == nil {
+		st = &windowState{}
+		e.windows[key] = st
+	}
+	st.reject(r.Source + ":" + r.Reason)
 }
 
 type engineConfig struct {
@@ -342,12 +377,13 @@ const (
 	sampleSame       sampleResult = "same"
 	sampleMilestone  sampleResult = "milestone"
 	sampleDropIgnore sampleResult = "drop_ignored"
+	sampleMismatch   sampleResult = "scale_mismatch"
 )
 
 func (e *engine) observeQuota(s quotaSample) sampleResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if s.Account == "" || s.Window == "" || math.IsNaN(s.Util) || math.IsInf(s.Util, 0) || s.Util < 0 || s.Util > 1000 || s.At.IsZero() {
+	if s.Account == "" || s.Window == "" || s.At.IsZero() {
 		return sampleRejected
 	}
 	key := windowKey{s.Account, s.Window}
@@ -355,6 +391,16 @@ func (e *engine) observeQuota(s quotaSample) sampleResult {
 	if st == nil {
 		st = &windowState{}
 		e.windows[key] = st
+	}
+	// Internal values are percent; parsers already enforce their source's
+	// range, this is the last line of defence.
+	if math.IsNaN(s.Util) || math.IsInf(s.Util, 0) || s.Util < 0 || s.Util > 100 {
+		st.reject(s.Source + ":percent_out_of_range")
+		return sampleRejected
+	}
+	if ref, ok := st.bySource[otherSource(s.Source)]; ok && isScaleMismatch(s, ref, scaleMismatchMaxAge) {
+		st.reject(s.Source + ":scale_mismatch")
+		return sampleMismatch
 	}
 	scope := windowScope(s.Window)
 	snap := e.scopeCounters(s.Account, scope)
@@ -364,14 +410,14 @@ func (e *engine) observeQuota(s quotaSample) sampleResult {
 		if st.cur != nil && s.At.After(st.cur.ResetsAt) {
 			e.closeCycleLocked(key, st, s.At, "expired")
 		}
-		st.last, st.hasSample, st.lastSource = s, true, s.Source
+		st.accept(s)
 		e.sink.saveSample(s, 0, snap, false)
 		return sampleIdle
 	}
 
 	if st.cur == nil {
 		e.openCycleLocked(key, st, s, snap)
-		st.last, st.hasSample, st.lastSource = s, true, s.Source
+		st.accept(s)
 		e.sink.saveSample(s, st.cur.ID, snap, true)
 		return sampleBaseline
 	}
@@ -382,18 +428,27 @@ func (e *engine) observeQuota(s quotaSample) sampleResult {
 	switch {
 	case diff < -tol:
 		// A late sample from a window that has already been replaced.
-		st.stale++
+		st.reject(s.Source + ":stale_window")
 		e.sink.saveSample(s, 0, snap, false)
 		return sampleStale
 	case diff > tol:
 		e.closeCycleLocked(key, st, s.At, "reset")
 		e.openCycleLocked(key, st, s, snap)
-		st.last, st.hasSample, st.lastSource = s, true, s.Source
+		st.accept(s)
 		e.sink.saveSample(s, st.cur.ID, snap, true)
 		return sampleNewCycle
 	}
 
-	st.last, st.hasSample, st.lastSource = s, true, s.Source
+	// Same window: a value <= 1 whose x100 reading is at or above the current
+	// high-water mark is a fraction reported where a percent was expected.
+	// It is rejected rather than treated as a drop, so a unit change can never
+	// confirm a false early reset.
+	if s.Util <= 1 && cy.MaxUtil >= 5 && s.Util*100 >= cy.MaxUtil-2 {
+		st.reject(s.Source + ":scale_mismatch")
+		return sampleMismatch
+	}
+
+	st.accept(s)
 	cy.LastAt, cy.LastUtil = s.At, s.Util
 
 	// Utilization never decreases inside one window. A large drop with the same

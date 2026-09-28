@@ -30,6 +30,60 @@ a request, or change credential state.
    refreshes have a 5-minute cooldown per credential. The plugin never refreshes
    OAuth tokens and skips a credential whose token has expired.
 
+## Utilization units
+
+Each source has its own parser, and the internal value is always a percent from 0 to 100.
+
+| Source | Wire unit | Internal | Accepted | Anything else |
+|---|---|---|---|---|
+| `anthropic-ratelimit-unified-<w>-utilization` header | fraction | ×100 | 0–1 | rejected, counted as `header:<reason>` |
+| `/api/oauth/usage` `<window>.utilization` | percent | as is | 0–100 (numeric strings allowed) | rejected, counted as `poll:<reason>` |
+
+The engine also drops a sample that looks like the other unit compared with
+the same window:
+
+- a value ≤1 whose ×100 reading reaches the current high-water mark;
+- a value that is ~100× (or ~1/100×) a sample from the other source taken
+  within the last 30 minutes.
+
+Such a sample is counted as `scale_mismatch`. It never becomes a milestone, a
+drop, or an early-reset confirmation. Rejection counts are shown per window
+(`rejected_samples`).
+
+## OAuth usage request
+
+The request is `GET https://api.anthropic.com/api/oauth/usage` with these
+headers: `Authorization: Bearer <token>`, `Accept: application/json`,
+`anthropic-beta: oauth-2025-04-20`, and `User-Agent`.
+
+- The credential is read from the host (`host.auth.get`) for every request,
+  so a token CPA has just refreshed is used right away.
+- The token lives only in local variables. It is never stored in SQLite,
+  written to a log, shown in the UI or API, or placed in an error message.
+- An expired token is skipped. The plugin never refreshes tokens itself.
+
+| Response | Behaviour |
+|---|---|
+| 429 / 5xx / transport error | Backoff starting at 5 min, doubling up to 6 h; Retry-After is honoured |
+| 401 / 403 | Backoff starting at the poll interval, doubling up to 6 h; retried as soon as CPA reports a newer `last_refresh` for the credential |
+
+In every case the last-known-good samples stay in place (utilization is never
+set to 0), and model requests are unaffected.
+
+## Lifecycle notes (CLIProxyAPI v7.3.11)
+
+- **Disabling the plugin** (`enabled: false`, or `PATCH …/enabled`): CPA stops
+  routing calls to the plugin but does not call shutdown. Scheduled polling
+  therefore pauses on its own after `quota-poll-idle-stop` (2 h) without usage
+  or management calls, and resumes when calls resume.
+- **Unloading** (`DELETE /v0/management/plugins/<id>`) and CPA exit call
+  shutdown. Shutdown stops polling (an in-flight host call is abandoned),
+  drains the usage queue, flushes and closes SQLite, and ends all goroutines.
+  Later callbacks are safe no-ops: `usage.handle` is acknowledged and dropped,
+  and management returns 503.
+- **Replacing the plugin requires a CPA restart.** Go c-shared libraries are
+  `DF_1_NODELETE`, so CPA's `dlclose` keeps the old code mapped.
+
 ## Estimator
 
 - A window cycle is identified by `resets_at` (±10 min for 5h, ±1 h for 7d).
@@ -86,6 +140,18 @@ docker run --rm --platform linux/amd64 -v "<repo>:/src" -w /src golang:1.26.8-bo
   bash -c "tr -d '\r' < scripts/build-in-container.sh > /tmp/b.sh && bash /tmp/b.sh"
 ```
 
+## Integration test (local only)
+
+`bash scripts/integration-test.sh`, run from the project root, needs the
+official CLIProxyAPI v7.3.11 `linux_amd64` release extracted to `.it/cpa/`.
+The script:
+
+- starts CPA in a throwaway container with a temporary config, key and database;
+- loads `dist/*.so`;
+- routes Claude requests to a local mock upstream (`.it/mock/main.go`);
+- checks load and registration, the UI, auth rejection, usage and header
+  samples, reconfigure, disable/enable, unload, and a clean exit.
+
 ## Install (not done; for review)
 
 1. Copy `dist/cpa-claude-quota-estimator.so` into the CPA plugin directory
@@ -100,4 +166,5 @@ docker run --rm --platform linux/amd64 -v "<repo>:/src" -w /src golang:1.26.8-bo
      # models-dev-sync: false
    ```
 
-3. Load the plugin through CPA's plugin reload, or restart CPA.
+3. Restart CPA. `config.yaml` changes on a bind mount may not reach the file
+   watcher; `PATCH /v0/management/plugins/<id>/config` applies changes in place.

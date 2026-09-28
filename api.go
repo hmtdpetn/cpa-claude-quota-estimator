@@ -145,6 +145,30 @@ func (r *runtime) isStarted() bool {
 	return r.started
 }
 
+const degradedWarning = "SQLite 不可用，插件以纯内存模式运行：CPA 重启后本插件的历史数据会丢失。模型请求不受影响。"
+
+// persistenceView makes storage degradation explicit instead of silent.
+func (r *runtime) persistenceView() map[string]any {
+	switch {
+	case r.st == nil:
+		return map[string]any{"state": "degraded", "mode": "memory-only", "reason": "open failed: " + r.stErr, "warning": degradedWarning}
+	case r.st.isClosed():
+		return map[string]any{"state": "closed", "mode": "none", "reason": "plugin shut down"}
+	}
+	if failing, msg := r.st.failing(); failing {
+		return map[string]any{"state": "degraded", "mode": "memory-only", "reason": "writes failing: " + sanitizeError(errString(msg)), "warning": degradedWarning}
+	}
+	if r.stErr != "" {
+		return map[string]any{"state": "degraded", "mode": "sqlite", "reason": r.stErr,
+			"warning": "历史数据未能从 SQLite 恢复；新数据仍在写入。"}
+	}
+	return map[string]any{"state": "ok", "mode": "sqlite"}
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
+
 func (r *runtime) statusView(now time.Time) map[string]any {
 	cfg := r.config()
 	r.cfgMu.RLock()
@@ -167,6 +191,7 @@ func (r *runtime) statusView(now time.Time) map[string]any {
 		"capabilities":  []string{"usage_plugin", "management_api"},
 		"config": map[string]any{
 			"quota_polling_enabled":   cfg.QuotaPollingEnabled,
+			"quota_poll_idle_stop":    cfg.QuotaIdleStop.String(),
 			"quota_poll_interval":     cfg.QuotaPollInterval.String(),
 			"quota_manual_cooldown":   cfg.QuotaManualCooldown.String(),
 			"passive_header_samples":  cfg.PassiveHeaderSamples,
@@ -181,16 +206,19 @@ func (r *runtime) statusView(now time.Time) map[string]any {
 			"cache_write_ttl":         cfg.CacheWriteTTL,
 			"models_dev_sync":         cfg.ModelsDevSync,
 		},
-		"warnings": warnings,
-		"storage":  storage,
+		"warnings":    warnings,
+		"persistence": r.persistenceView(),
+		"polling":     r.poller.pollingState(),
+		"storage":     storage,
 		"usage": map[string]any{
-			"accepted":             r.usage.accepted.Load(),
-			"dropped_queue_full":   r.usage.dropped.Load(),
-			"ignored_non_claude":   r.usage.ignored.Load(),
-			"decode_errors":        r.usage.decodeErrors.Load(),
-			"processed":            r.usage.processed.Load(),
-			"unpriced":             r.usage.unpriced.Load(),
-			"header_quota_samples": r.usage.headerSample.Load(),
+			"accepted":                r.usage.accepted.Load(),
+			"dropped_queue_full":      r.usage.dropped.Load(),
+			"ignored_non_claude":      r.usage.ignored.Load(),
+			"decode_errors":           r.usage.decodeErrors.Load(),
+			"processed":               r.usage.processed.Load(),
+			"unpriced":                r.usage.unpriced.Load(),
+			"header_quota_samples":    r.usage.headerSample.Load(),
+			"header_samples_rejected": r.usage.headerRejected.Load(),
 		},
 		"pricing_coverage": totals,
 		"accounts_known":   len(accounts),
@@ -232,7 +260,7 @@ func (r *runtime) accountsView(now time.Time) map[string]any {
 			"estimate_note": "API-equivalent capacity estimate based on the current/recent workload mix; not an official Anthropic balance.",
 		})
 	}
-	return map[string]any{"accounts": out, "auth_list_error": listErr, "generated_at": now.UTC().Format(time.RFC3339)}
+	return map[string]any{"accounts": out, "auth_list_error": listErr, "persistence": r.persistenceView(), "generated_at": now.UTC().Format(time.RFC3339)}
 }
 
 // ---- engine views ------------------------------------------------------------
@@ -293,6 +321,7 @@ type windowView struct {
 	Estimate      estimate       `json:"estimate"`
 	Burn          burnRate       `json:"burn"`
 	Labels        []string       `json:"labels"`
+	Rejected      map[string]int `json:"rejected_samples"`
 }
 
 var windowOrder = map[string]int{"5h": 0, "7d": 1}
@@ -341,8 +370,12 @@ func (e *engine) windowViewLocked(k windowKey, now time.Time) windowView {
 	}
 	st := e.windows[k]
 	var cy *cycle
+	v.Rejected = map[string]int{}
 	if st != nil {
 		cy = st.cur
+		for reason, n := range st.rejects {
+			v.Rejected[reason] = n
+		}
 	}
 	est := robustEstimate(e.pooledObservationsLocked(k, now), e.cfg)
 	if scope == scopeUnknown {

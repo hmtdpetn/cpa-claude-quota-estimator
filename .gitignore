@@ -3,3 +3,4 @@ dist/*.h
 dist/*.so
 *.sqlite
 *.sqlite-*
+.it/

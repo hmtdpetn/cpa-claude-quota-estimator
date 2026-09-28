@@ -34,7 +34,7 @@ type runtime struct {
 
 	chMu     sync.RWMutex
 	usageCh  chan []byte
-	sampleCh chan []quotaSample
+	sampleCh chan quotaBatch
 	stop     chan struct{}
 	wg       sync.WaitGroup
 
@@ -44,6 +44,7 @@ type runtime struct {
 	startedAt time.Time
 	lastPrune time.Time
 	lastSync  atomic.Int64 // unix nanoseconds of the last price sync attempt
+	activity  atomic.Int64 // unix nanoseconds of the last usage, management or lifecycle call
 }
 
 var activeRuntime = newRuntime(nil)
@@ -122,11 +123,17 @@ func (r *runtime) startLocked(cfg pluginConfig) {
 		sk = st
 	}
 	r.eng = newEngine(engineConfigFrom(cfg), sk)
-	r.poller = newQuotaPoller(r.host, cfg, r.deliverSamples, func(account string, row fetchStateRow) {
+	r.poller = newQuotaPoller(r.host, cfg, r.deliverBatch, func(account string, row fetchStateRow) {
 		if r.st != nil {
 			r.st.saveFetchState(account, row)
 		}
 	})
+	r.poller.activity = func() time.Time {
+		if v := r.activity.Load(); v != 0 {
+			return time.Unix(0, v)
+		}
+		return r.startedAt
+	}
 	if r.st != nil {
 		maxLookback := cfg.Lookback7d
 		if cfg.Lookback5h > maxLookback {
@@ -146,7 +153,7 @@ func (r *runtime) startLocked(cfg pluginConfig) {
 	}
 	r.chMu.Lock()
 	r.usageCh = make(chan []byte, cfg.UsageQueueSize)
-	r.sampleCh = make(chan []quotaSample, 64)
+	r.sampleCh = make(chan quotaBatch, 64)
 	r.stop = make(chan struct{})
 	r.chMu.Unlock()
 	r.started = true
@@ -163,9 +170,13 @@ func (r *runtime) shutdown() {
 		return
 	}
 	r.started = false
+	// Order matters: stop issuing host callbacks first, then stop accepting
+	// usage, then let the worker drain and flush, then close SQLite.
+	r.poller.stop()
 	r.chMu.Lock()
 	close(r.stop)
 	r.usageCh = nil
+	r.sampleCh = nil
 	r.chMu.Unlock()
 	done := make(chan struct{})
 	go func() {
@@ -181,7 +192,7 @@ func (r *runtime) shutdown() {
 	}
 }
 
-func (r *runtime) deliverSamples(samples []quotaSample) {
+func (r *runtime) deliverBatch(batch quotaBatch) {
 	r.chMu.RLock()
 	ch, stop := r.sampleCh, r.stop
 	r.chMu.RUnlock()
@@ -189,7 +200,7 @@ func (r *runtime) deliverSamples(samples []quotaSample) {
 		return
 	}
 	select {
-	case ch <- samples:
+	case ch <- batch:
 	case <-stop:
 	case <-time.After(5 * time.Second):
 	}
@@ -221,10 +232,13 @@ func (r *runtime) workerLoop() {
 			}
 		case raw := <-usageCh:
 			r.guard("usage", func() { r.processUsage(raw) })
-		case samples := <-sampleCh:
+		case batch := <-sampleCh:
 			r.guard("samples", func() {
-				for _, s := range samples {
+				for _, s := range batch.Samples {
 					r.eng.observeQuota(s)
+				}
+				for _, rj := range batch.Rejects {
+					r.eng.noteReject(rj)
 				}
 			})
 		case <-flush.C:
@@ -328,6 +342,10 @@ func (r *runtime) handleMethod(method string, request []byte) (out []byte) {
 		}
 	}()
 	switch method {
+	case methodUsageHandle, methodManagementHandle, methodPluginRegister, methodPluginReconfigure:
+		r.activity.Store(time.Now().UnixNano())
+	}
+	switch method {
 	case methodUsageHandle:
 		r.enqueueUsage(request)
 		return emptyOK
@@ -364,8 +382,11 @@ func pluginRegistration() registration {
 		Metadata: metadata{
 			Name:             pluginName,
 			Version:          pluginVersion,
-			Author:           "local",
-			GitHubRepository: "",
+			Author: "local",
+			// CPA v7.3.11 rejects a registration whose Name, Version, Author or
+			// GitHubRepository is empty (pluginhost.validPlugin). The field is
+			// display-only; this build has no public repository.
+			GitHubRepository: "local-build (unpublished)",
 			ConfigFields:     configFields(),
 		},
 		Capabilities: capabilities{UsagePlugin: true, ManagementAPI: true},

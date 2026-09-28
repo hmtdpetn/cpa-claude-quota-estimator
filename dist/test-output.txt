@@ -1,3 +1,42 @@
+=== RUN   TestHeaderUtilizationIsFraction
+--- PASS: TestHeaderUtilizationIsFraction (0.00s)
+=== RUN   TestPollUtilizationIsPercent
+--- PASS: TestPollUtilizationIsPercent (0.00s)
+=== RUN   TestBothSourcesAgreeOnSameUtilization
+--- PASS: TestBothSourcesAgreeOnSameUtilization (0.00s)
+=== RUN   TestScaleMismatchNeverPollutes
+--- PASS: TestScaleMismatchNeverPollutes (0.00s)
+=== RUN   TestOutOfRangeInternalValueRejected
+--- PASS: TestOutOfRangeInternalValueRejected (0.00s)
+=== RUN   TestThinkingTokensNotDoubleCharged
+--- PASS: TestThinkingTokensNotDoubleCharged (0.00s)
+=== RUN   TestKeyBillingParityFixture
+--- PASS: TestKeyBillingParityFixture (0.00s)
+=== RUN   TestMixedTokenPricing
+--- PASS: TestMixedTokenPricing (0.00s)
+=== RUN   TestQuotaRequestHeaders
+--- PASS: TestQuotaRequestHeaders (0.00s)
+=== RUN   TestTokenReadFreshFromHostEachPoll
+--- PASS: TestTokenReadFreshFromHostEachPoll (0.00s)
+=== RUN   TestAuth401KeepsLastKnownGood
+--- PASS: TestAuth401KeepsLastKnownGood (0.00s)
+=== RUN   TestAuth403KeepsLastKnownGood
+--- PASS: TestAuth403KeepsLastKnownGood (0.00s)
+=== RUN   TestTokenNeverPersistedOrExposed
+--- PASS: TestTokenNeverPersistedOrExposed (0.05s)
+=== RUN   TestShutdownStopsEverything
+--- PASS: TestShutdownStopsEverything (0.42s)
+=== RUN   TestDegradedPersistenceIsVisible
+--- PASS: TestDegradedPersistenceIsVisible (0.04s)
+=== RUN   TestRegistrationPassesHostValidation
+--- PASS: TestRegistrationPassesHostValidation (0.00s)
+=== RUN   TestRegistrationCapabilityJSON
+    audit_test.go:541: capabilities JSON: {"model_registrar":false,"model_provider":false,"auth_provider":false,"frontend_auth_provider":false,"scheduler":false,"model_router":false,"executor":false,"request_translator":false,"request_normalizer":false,"request_interceptor":false,"request_lifecycle_plugin":false,"response_translator":false,"response_before_translator":false,"response_after_translator":false,"response_interceptor":false,"response_stream_interceptor":false,"websocket_response_observer":false,"thinking_applier":false,"usage_plugin":true,"command_line_plugin":false,"management_api":true,"quota_provider":false}
+--- PASS: TestRegistrationCapabilityJSON (0.00s)
+=== RUN   TestPollingPausesWhenCPAStopsCallingPlugin
+--- PASS: TestPollingPausesWhenCPAStopsCallingPlugin (0.00s)
+=== RUN   TestEnabledFalseStopsAllPolling
+--- PASS: TestEnabledFalseStopsAllPolling (0.00s)
 === RUN   TestCaseA_BasicSlope
 --- PASS: TestCaseA_BasicSlope (0.00s)
 === RUN   TestCaseB_NoUtilizationChange
@@ -39,15 +78,15 @@
 === RUN   TestRegistrationIsObserverOnly
 --- PASS: TestRegistrationIsObserverOnly (0.04s)
 === RUN   TestManagementRegistration
---- PASS: TestManagementRegistration (0.03s)
+--- PASS: TestManagementRegistration (0.04s)
 === RUN   TestManagementRoutes
---- PASS: TestManagementRoutes (0.04s)
+--- PASS: TestManagementRoutes (0.05s)
 === RUN   TestUsageHandleNeverBlocks
---- PASS: TestUsageHandleNeverBlocks (0.00s)
+--- PASS: TestUsageHandleNeverBlocks (0.01s)
 === RUN   TestUsageFiltering
---- PASS: TestUsageFiltering (0.03s)
+--- PASS: TestUsageFiltering (0.04s)
 === RUN   TestPassiveHeaderSamplesFeedEngine
---- PASS: TestPassiveHeaderSamplesFeedEngine (0.03s)
+--- PASS: TestPassiveHeaderSamplesFeedEngine (0.04s)
 === RUN   TestPanicRecovered
 --- PASS: TestPanicRecovered (0.00s)
 === RUN   TestNormalizeModelID
@@ -87,9 +126,9 @@
 === RUN   TestSanitizeError
 --- PASS: TestSanitizeError (0.00s)
 === RUN   TestStoreRoundTripRestoresEngine
---- PASS: TestStoreRoundTripRestoresEngine (0.05s)
+--- PASS: TestStoreRoundTripRestoresEngine (0.06s)
 === RUN   TestStoreDoesNotPersistSecrets
---- PASS: TestStoreDoesNotPersistSecrets (0.03s)
+--- PASS: TestStoreDoesNotPersistSecrets (0.05s)
 === RUN   TestCaseG_SQLiteUnavailable
 --- PASS: TestCaseG_SQLiteUnavailable (0.02s)
 === RUN   TestCaseG_WriteFailureIsContained
@@ -97,4 +136,4 @@
 === RUN   TestPruneKeepsHistoryLimit
 --- PASS: TestPruneKeepsHistoryLimit (0.04s)
 PASS
-ok  	cpa-claude-quota-estimator	1.414s
+ok  	cpa-claude-quota-estimator	2.036s
