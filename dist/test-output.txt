@@ -23,11 +23,11 @@
 === RUN   TestAuth403KeepsLastKnownGood
 --- PASS: TestAuth403KeepsLastKnownGood (0.00s)
 === RUN   TestTokenNeverPersistedOrExposed
---- PASS: TestTokenNeverPersistedOrExposed (0.07s)
+--- PASS: TestTokenNeverPersistedOrExposed (0.06s)
 === RUN   TestShutdownStopsEverything
---- PASS: TestShutdownStopsEverything (0.45s)
+--- PASS: TestShutdownStopsEverything (0.44s)
 === RUN   TestDegradedPersistenceIsVisible
---- PASS: TestDegradedPersistenceIsVisible (0.06s)
+--- PASS: TestDegradedPersistenceIsVisible (0.04s)
 === RUN   TestRegistrationPassesHostValidation
 --- PASS: TestRegistrationPassesHostValidation (0.00s)
 === RUN   TestRegistrationCapabilityJSON
@@ -78,9 +78,9 @@
 === RUN   TestDisabledPluginIdleStopWithDefaults
 --- PASS: TestDisabledPluginIdleStopWithDefaults (0.05s)
 === RUN   TestShutdownDrainsPendingWritesBeforeClose
---- PASS: TestShutdownDrainsPendingWritesBeforeClose (0.06s)
+--- PASS: TestShutdownDrainsPendingWritesBeforeClose (0.04s)
 === RUN   TestRegistrationIsObserverOnly
---- PASS: TestRegistrationIsObserverOnly (0.05s)
+--- PASS: TestRegistrationIsObserverOnly (0.04s)
 === RUN   TestManagementRegistration
 --- PASS: TestManagementRegistration (0.04s)
 === RUN   TestManagementRoutes
@@ -108,7 +108,7 @@
 === RUN   TestP7_SingleExtremeObservation
 --- PASS: TestP7_SingleExtremeObservation (0.00s)
 === RUN   TestP8_PreliminaryFailureIsContained
---- PASS: TestP8_PreliminaryFailureIsContained (0.07s)
+--- PASS: TestP8_PreliminaryFailureIsContained (0.05s)
 === RUN   TestP9_WindowsAreIndependent
 --- PASS: TestP9_WindowsAreIndependent (0.00s)
 === RUN   TestP10_ModelScopedWindowStages
@@ -162,15 +162,15 @@
 === RUN   TestSanitizeError
 --- PASS: TestSanitizeError (0.00s)
 === RUN   TestStoreRoundTripRestoresEngine
---- PASS: TestStoreRoundTripRestoresEngine (0.07s)
+--- PASS: TestStoreRoundTripRestoresEngine (0.06s)
 === RUN   TestStoreDoesNotPersistSecrets
---- PASS: TestStoreDoesNotPersistSecrets (0.06s)
+--- PASS: TestStoreDoesNotPersistSecrets (0.04s)
 === RUN   TestCaseG_SQLiteUnavailable
---- PASS: TestCaseG_SQLiteUnavailable (0.03s)
+--- PASS: TestCaseG_SQLiteUnavailable (0.02s)
 === RUN   TestCaseG_WriteFailureIsContained
---- PASS: TestCaseG_WriteFailureIsContained (0.05s)
+--- PASS: TestCaseG_WriteFailureIsContained (0.04s)
 === RUN   TestPruneKeepsHistoryLimit
---- PASS: TestPruneKeepsHistoryLimit (0.05s)
+--- PASS: TestPruneKeepsHistoryLimit (0.04s)
 PASS
-ok  	cpa-claude-quota-estimator	2.386s
+ok  	cpa-claude-quota-estimator	2.169s
 ?   	cpa-claude-quota-estimator/scripts/lifecycle-mock	[no test files]

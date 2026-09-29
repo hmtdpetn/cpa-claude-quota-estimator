@@ -126,7 +126,42 @@ send; snap reset-insufficient  # mock resets 5h: later resets_at, 2%
 check "stage after 5h reset (current cycle has 0 observations)" "$(stage reset-insufficient 5h estimate_stage)/$(stage reset-insufficient 5h preliminary_estimate)" "insufficient/null"
 check "pooled formal estimate unchanged after reset" "$(stage reset-insufficient 5h estimate.status)/$(stage reset-insufficient 5h estimate.full_capacity_usd)" "estimated/9.3"
 check "historical reference offered after reset" "$(stage reset-insufficient 5h historical_reference.available)/$(stage reset-insufficient 5h historical_reference.full_capacity_usd)" "True/9.3"
-send; snap reset-preliminary   # 3%: first observation of the new cycle
+send; snap reset-preliminary   # 3%: first interval of the new cycle
+# CPA can stamp a usage record earlier than the previous one (seen once with
+# requests about 3 s apart). The estimator must then reject that interval as
+# clock_order. Only in exactly that case may one extra, normally ordered
+# request form the new cycle's first observation; any other outcome fails.
+# newest <field>: that field of the newest observation in the current 5h cycle
+newest() { PYTHONIOENCODING=utf-8 python - "$IT/ui-states/reset-observations.json" "$1" <<'PYX'
+import json, sys
+obs = json.load(open(sys.argv[1], encoding="utf-8"))["observations"]
+cur = [o for o in obs if o["cycle_id"] == max(o["cycle_id"] for o in obs)]
+if sys.argv[2] == "bad_intervals":  # non-positive movement or negative capacity
+    print(sum(1 for o in cur if o["delta_util"] <= 0 or o["full_capacity_usd"] < 0)); sys.exit()
+v = cur[0][sys.argv[2]]  # the API lists newest first
+print(v if not isinstance(v, float) else (int(v) if v.is_integer() else round(v, 2)))
+PYX
+}
+observations() {
+  local acc; acc=$(PYTHONIOENCODING=utf-8 python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["accounts"][0]["id"])' "$IT/ui-states/reset-preliminary.json")
+  code -H "Authorization: Bearer $KEY" "$P/v1/observations?account=$acc&window=5h" >/dev/null; cp "$BODY" "$IT/ui-states/reset-observations.json"
+}
+if [ "$(stage reset-preliminary 5h estimate_stage)" != preliminary ]; then
+  observations
+  if [ "$(newest reason)" = clock_order ]; then
+    echo "   CPA usage timestamp inversion: the new cycle's first interval was rejected as clock_order; one recovery request"
+    check "inverted interval rejected (valid/reason/capacity)" "$(newest valid)/$(newest reason)/$(newest full_capacity_usd)" "False/clock_order/0"
+    check "rejected interval reported as quota movement without valid cost" "$(stage reset-preliminary 5h estimate_stage)/$(stage reset-preliminary 5h estimate_stage_reason)" "insufficient/quota_moved_without_valid_cost"
+    check "no negative or non-positive interval in the new cycle" "$(newest bad_intervals)" "0"
+    check "formal estimate not polluted by the rejected interval" "$(stage reset-preliminary 5h estimate.full_capacity_usd)" "9.3"
+    check "plugin keeps working after the inversion" "$(code -H "Authorization: Bearer $KEY" $P/v1/status)" "200"
+    send; snap reset-preliminary # the single recovery request (4%)
+    observations
+    check "recovery: next ordered interval is valid" "$(newest valid)/$(newest reason)" "True/ok"
+  else
+    echo "   new cycle not preliminary and the newest interval is not clock_order ($(newest reason)): no recovery"
+  fi
+fi
 check "new cycle preliminary with historical reference" "$(stage reset-preliminary 5h estimate_stage)/$(stage reset-preliminary 5h preliminary_estimate.observation_count)/$(stage reset-preliminary 5h historical_reference.available)" "preliminary/1/True"
 check "7d unaffected by the 5h reset" "$(stage reset-preliminary 7d estimate_stage)/$(stage reset-preliminary 7d current.utilization)" "insufficient/25"
 echo "   observed cost (5h window): $(stage formal 5h observed.api_equivalent_usd)"

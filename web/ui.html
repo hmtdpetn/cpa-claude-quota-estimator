@@ -23,11 +23,15 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
 main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
-header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; }
+/* The actions live inside the title block, not in the page's top-right corner:
+   the CPA panel floats its own controls there over plugin pages. */
+header { max-width: min(760px, 66%); }
 h1 { font-size: 20px; margin: 0; }
 h2 { font-size: 16px; margin: 28px 0 10px; }
 .note { color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }
 .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; }
+.toolbar .note { margin: 0; }
 button, select, input { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
 button { cursor: pointer; }
 button:hover { border-color: var(--accent); }
@@ -74,13 +78,14 @@ th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
 <body>
 <main>
   <header>
-    <div>
-      <h1>Claude 额度估算</h1>
-      <p class="note">API 等价容量估算：按当前/近期负载结构折算的 Claude API 价格等价值，不是 Anthropic 官方美元额度或真实余额。</p>
-    </div>
-    <div class="btns">
-      <button id="reload">重新加载</button>
-      <button id="refresh" class="primary" title="受冷却时间与 Retry-After 限制">刷新额度</button>
+    <h1>Claude 额度估算</h1>
+    <p class="note">API 等价容量估算：按当前/近期负载结构折算的 Claude API 价格等价值，不是 Anthropic 官方美元额度或真实余额。</p>
+    <div class="toolbar">
+      <div class="btns">
+        <button id="reload">重新加载</button>
+        <button id="refresh" class="primary" title="受冷却时间与 Retry-After 限制">刷新额度</button>
+      </div>
+      <p id="message" class="note"></p>
     </div>
   </header>
 
@@ -94,7 +99,6 @@ th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
   </section>
 
   <div id="persistence" class="banner" hidden></div>
-  <p id="message" class="note"></p>
   <div id="accounts" class="grid"></div>
 
   <h2>历史周期</h2>
