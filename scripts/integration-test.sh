@@ -73,27 +73,54 @@ check "no plugin error/panic in log" "$(grep -i "$PLUG" <<<"$LOGS" | grep -c -i 
 echo "== management resource and auth"
 check "UI resource served" "$(code $B/v0/resource/plugins/$PLUG/ui)" 200
 check "UI is the plugin page" "$(grep -c '<title>Claude 额度估算</title>' "$BODY")" 1
+check "UI carries the preliminary disclaimer" "$(grep -c '早期估算，仅供参考' "$BODY")" 1
 check "management without key rejected" "$(code $P/v1/status)" 401
 check "management with wrong key rejected" "$(code -H 'Authorization: Bearer wrong' $P/v1/status)" 401
 check "management with key accepted" "$(code -H "Authorization: Bearer $KEY" $P/v1/status)" 200
 check "persistence ok/sqlite" "$(grep -o '"persistence":{"mode":"sqlite","state":"ok"}' "$BODY" | wc -l | tr -d ' ')" 1
 check "CPA lists resource route" "$(code -H "Authorization: Bearer $KEY" $B/v0/management/plugins; grep -c "/v0/resource/plugins/$PLUG/ui" "$BODY")" "2001"
 
-echo "== usage.handle end to end through real CPA (mock upstream)"
-for i in 1 2 3 4 5 6; do
+echo "== usage.handle end to end through real CPA (mock upstream), estimate stages"
+send() {
   c=$(code -H 'x-api-key: it-local-client-key-not-a-secret' -H 'content-type: application/json' -H 'anthropic-version: 2023-06-01' \
       -d '{"model":"claude-sonnet-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}' $B/v1/messages)
-  [ "$c" = 200 ] || echo "   request $i -> $c $(head -c 200 "$BODY")"
-done
-sleep 4
-code -H "Authorization: Bearer $KEY" $P/v1/accounts >/dev/null
-cp "$BODY" "$IT/accounts.json"
-check "requests processed by plugin" "$(code -H "Authorization: Bearer $KEY" $P/v1/status >/dev/null; grep -o '"processed":[0-9]*' "$BODY")" '"processed":6'
+  [ "$c" = 200 ] || echo "   request -> $c $(head -c 200 "$BODY")"
+}
+mkdir -p "$IT/ui-states"
+snap() { sleep 3; code -H "Authorization: Bearer $KEY" $P/v1/accounts >/dev/null; cp "$BODY" "$IT/ui-states/$1.json"; }
+# stage <file> <window> <field>: one field of one window's view
+stage() { PYTHONIOENCODING=utf-8 python - "$IT/ui-states/$1.json" "$2" "$3" <<'PYX'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+w = [w for w in d["accounts"][0]["windows"] if w["window"] == sys.argv[2]][0]
+v = w
+for k in sys.argv[3].split("."):
+    v = v.get(k) if isinstance(v, dict) else None
+if isinstance(v, float):
+    v = int(v) if v.is_integer() else round(v, 2)
+print("null" if v is None else v)
+PYX
+}
+send; snap insufficient        # 5h 10%: baseline only
+check "stage after 1 request (baseline)" "$(stage insufficient 5h estimate_stage)/$(stage insufficient 5h estimate_stage_reason)" "insufficient/no_observation_yet"
+check "no dollar number while insufficient" "$(stage insufficient 5h preliminary_estimate)/$(stage insufficient 5h estimate.full_capacity_usd)" "null/null"
+send; snap preliminary         # 5h 11%: one valid 1% observation
+check "stage after 2 requests" "$(stage preliminary 5h estimate_stage)" "preliminary"
+check "preliminary full capacity (1% at \$0.0930)" "$(stage preliminary 5h preliminary_estimate.full_capacity_usd)" "9.3"
+check "preliminary sample count" "$(stage preliminary 5h preliminary_estimate.observation_count)" "1"
+check "preliminary label" "$(stage preliminary 5h preliminary_estimate.label)" "Preliminary estimate · for reference only"
+check "formal fields stay empty while preliminary" "$(stage preliminary 5h estimate.status)/$(stage preliminary 5h estimate.full_capacity_usd)" "collecting/null"
+for i in 3 4 5 6; do send; done; snap formal   # 5h 15%: five 1% observations
+code -H "Authorization: Bearer $KEY" $P/v1/status >/dev/null
+check "requests processed by plugin" "$(grep -o '"processed":[0-9]*' "$BODY")" '"processed":6'
 check "passive header samples from real CPA ResponseHeaders" "$(grep -o '"header_quota_samples":[0-9]*' "$BODY")" '"header_quota_samples":12'
-check "5h utilization from headers (0.10 -> 0.15)" "$(grep -o '"window":"5h"[^{]*"current":{[^}]*' "$IT/accounts.json" | grep -o '"utilization":[0-9.]*' | head -1)" '"utilization":15'
-check "7d utilization from headers (0.25)" "$(grep -o '"window":"7d"[^{]*"current":{[^}]*' "$IT/accounts.json" | grep -o '"utilization":[0-9.]*' | head -1)" '"utilization":25'
-check "estimate formed (5 x 1% at \$0.0930)" "$(grep -o '"full_capacity_usd":[0-9.]*' "$IT/accounts.json" | head -1 | cut -c1-25)" '"full_capacity_usd":9.300'
-echo "   observed cost (5h window): $(grep -o '"api_equivalent_usd":[0-9.]*' "$IT/accounts.json" | head -1)"
+check "5h utilization from headers (0.10 -> 0.15)" "$(stage formal 5h current.utilization)" "15"
+check "7d utilization from headers (0.25)" "$(stage formal 7d current.utilization)" "25"
+check "stage after 6 requests" "$(stage formal 5h estimate_stage)/$(stage formal 5h preliminary_estimate)" "formal/null"
+check "formal estimate (5 x 1% at \$0.0930)" "$(stage formal 5h estimate.full_capacity_usd)" "9.3"
+check "7d without movement stays insufficient" "$(stage formal 7d estimate_stage)/$(stage formal 7d estimate_stage_reason)" "insufficient/no_observation_yet"
+cp "$IT/ui-states/formal.json" "$IT/accounts.json"
+echo "   observed cost (5h window): $(stage formal 5h observed.api_equivalent_usd)"
 
 echo "== reconfigure through CPA management API"
 check "PATCH plugin config" "$(code -X PATCH -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"quota-poll-interval":"45m"}' $P/config)" 200

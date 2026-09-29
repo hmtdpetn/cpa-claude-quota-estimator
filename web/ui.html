@@ -46,6 +46,11 @@ dt { color: var(--muted); }
 dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .chip { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--chip); }
 .c-high { color: var(--ok); } .c-medium { color: var(--warn); } .c-low { color: var(--bad); } .c-insufficient { color: var(--muted); }
+.c-prelim { color: var(--warn); font-weight: 600; }
+.prelim { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--warn); border-radius: 8px; background: color-mix(in srgb, var(--warn) 7%, var(--panel)); font-size: 12.5px; }
+.prelim p { margin: 0 0 6px; }
+.prelim .prelim-title { font-weight: 600; color: var(--warn); font-size: 13.5px; }
+.prelim dl { margin: 6px 0; }
 .proj { font-size: 12.5px; margin-top: 8px; color: var(--muted); }
 .proj b { color: var(--text); font-weight: 600; }
 .err { color: var(--bad); }
@@ -195,13 +200,50 @@ function localTime(iso) {
 }
 function confChip(c) { return el("span", { class: "chip c-" + c }, CONF[c] || c); }
 
+const STAGE_REASON = {
+  no_observation_yet: "尚未形成有效的 quota / cost 区间",
+  quota_moved_without_valid_cost: "已有 quota 变化，但尚无足够的有效价格数据",
+  preliminary_unavailable: "早期估算暂不可用",
+};
+const PRELIM_WARN = {
+  single_observation: "⚠ 仅 1 个有效样本，无法识别异常值",
+  few_observations: "⚠ 有效样本少于正式估算所需数量",
+  small_utilization_span: "⚠ 数据量很少，仅供参考",
+};
+const FORMAL_REASON = {
+  "no valid observation yet": "尚无有效区间",
+  "need more valid observations": "需要更多有效样本",
+  "need more quota movement": "需要更多额度变化",
+};
+
+// Older plugin builds have no estimate_stage; derive it from the formal estimate.
+function stageOf(w) {
+  if (w.estimate_stage) return w.estimate_stage;
+  const s = (w.estimate || {}).status;
+  return s === "estimated" ? "formal" : s === "unavailable" ? "unavailable" : "insufficient";
+}
+
+function stageChip(w, stage) {
+  if (stage === "formal") return confChip((w.estimate || {}).confidence || "insufficient");
+  if (stage === "preliminary") return el("span", { class: "chip c-prelim" }, "早期估算 · 仅供参考");
+  if (stage === "unavailable") return el("span", { class: "chip c-insufficient" }, "仅显示用量");
+  return el("span", { class: "chip c-insufficient" }, "暂无估算");
+}
+
+function rowsList(rows) {
+  const dl = el("dl");
+  for (const [k, v] of rows) dl.append(el("dt", null, k), el("dd", null, v));
+  return dl;
+}
+
 function windowSection(w) {
   const cur = w.current || {};
   const est = w.estimate || {};
   const obs = w.observed || {};
+  const stage = stageOf(w);
   const title = w.window === "5h" ? "5 小时窗口" : w.window === "7d" ? "7 天窗口" : w.window + "（模型限额）";
   const box = el("div", { class: "win" });
-  box.append(el("div", { class: "win-head" }, el("span", { class: "win-name" }, title), confChip(est.confidence || "insufficient")));
+  box.append(el("div", { class: "win-head" }, el("span", { class: "win-name" }, title), stageChip(w, stage)));
   if (!w.active) {
     box.append(el("p", { class: "sub" }, "当前没有活动窗口"));
     return box;
@@ -209,28 +251,48 @@ function windowSection(w) {
   const used = Math.min(100, cur.utilization || 0);
   box.append(el("div", { class: "bar" }, el("span", { style: "width:" + used + "%" })));
   const rows = [
+    ["真实已用", pct(cur.utilization, 1)],
     ["真实剩余", pct(cur.remaining_pct)],
-    ["真实用量", pct(cur.utilization, 1)],
     ["重置", dur(cur.reset_in_seconds) + " 后"],
-    ["本窗口已观察 Cost", usd(obs.api_equivalent_usd)],
+    ["已观察 API 等价成本", usd(obs.api_equivalent_usd)],
   ];
-  if (w.scope === "unknown") {
+  const p = w.preliminary_estimate;
+  if (stage === "unavailable") {
     rows.push(["容量估算", "窗口范围未知，仅显示用量"]);
-  } else if (est.status === "estimated") {
+  } else if (stage === "formal") {
     rows.push(["估算完整容量", approxUSD(est.full_capacity_usd)]);
     rows.push(["估算剩余容量", approxUSD(est.remaining_usd)]);
     rows.push(["区间 (P25–P75)", approxUSD(est.p25_capacity_usd) + " – " + approxUSD(est.p75_capacity_usd)]);
+    rows.push(["置信度", CONF[est.confidence] || est.confidence || "—"]);
+    rows.push(["有效样本", String(est.observations || 0)]);
+    rows.push(["观察额度跨度", pct(est.observed_utilization_span_pct, 1)]);
+    rows.push(["价格覆盖率", pct((est.pricing_coverage || 0) * 100, 1)]);
+  } else if (stage === "preliminary" && p) {
+    rows.push(["粗略完整容量", approxUSD(p.full_capacity_usd)]);
+    rows.push(["粗略剩余容量", approxUSD(p.remaining_capacity_usd)]);
   } else {
-    rows.push(["估算完整容量", "数据不足"]);
-    rows.push(["已观察用量变化", pct(est.observed_utilization_span_pct, 1) + " · " + (est.observations || 0) + " 个区间"]);
+    rows.push(["API 等价容量估算", "暂无估算"]);
   }
   const b = w.burn || {};
   if (b.available) {
     rows.push(["消耗速度", b.utilization_pct_per_hour.toFixed(2) + "%/h · " + usd(b.usd_per_hour) + "/h"]);
   }
-  const dl = el("dl");
-  for (const [k, v] of rows) dl.append(el("dt", null, k), el("dd", null, v));
-  box.append(dl);
+  box.append(rowsList(rows));
+  if (stage === "preliminary" && p) {
+    const warn = el("div", { class: "prelim", role: "note" },
+      el("p", { class: "prelim-title" }, "⚠ 早期估算，仅供参考"),
+      el("p", null, "基于当前已观察到的模型、缓存和请求组合推算。数据较少时可能有较大偏差，不代表 Anthropic 官方余额或美元额度。"),
+      rowsList([
+        ["有效样本", String(p.observation_count)],
+        ["观察额度跨度", pct(p.utilization_span_percent, 1)],
+        ["价格覆盖率", pct(p.pricing_coverage_percent, 1)],
+        ["数据状态", "继续收集数据中"],
+      ]));
+    for (const code of p.warnings || []) warn.append(el("p", null, PRELIM_WARN[code] || code));
+    box.append(warn);
+  } else if (stage === "insufficient") {
+    box.append(el("p", { class: "proj" }, STAGE_REASON[w.estimate_stage_reason] || STAGE_REASON.no_observation_yet));
+  }
   if (b.available) {
     let text;
     if (b.will_exhaust_before_reset && b.projected_exhaust_at) {
@@ -242,10 +304,10 @@ function windowSection(w) {
     box.append(el("p", { class: "proj" }, text));
   }
   if (cur.baseline_util > 0 && obs.utilization_observed !== undefined) {
-    box.append(el("p", { class: "proj" }, "首次观测于 " + pct(cur.baseline_util, 1) + "，此前用量未计入本插件 Cost。"));
+    box.append(el("p", { class: "proj" }, "首次观测于 " + pct(cur.baseline_util, 1) + "，此前用量未计入本插件成本。"));
   }
-  if (est.reasons && est.reasons.length && est.status !== "estimated") {
-    box.append(el("p", { class: "proj" }, "说明：" + est.reasons.join("；")));
+  if (stage === "preliminary" && est.reasons && est.reasons.length) {
+    box.append(el("p", { class: "proj" }, "正式估算尚需：" + est.reasons.map(r => FORMAL_REASON[r] || r).join("；")));
   }
   return box;
 }

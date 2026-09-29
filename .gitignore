@@ -4,3 +4,4 @@ dist/*.so
 *.sqlite
 *.sqlite-*
 .it/
+dist/production/*.so

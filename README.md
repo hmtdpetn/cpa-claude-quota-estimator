@@ -113,6 +113,34 @@ set to 0), and model requests are unaffected.
   (90 min for 5h, 24 h for 7d) up to now, so idle time lowers the rate. The UI
   labels the result as a projection.
 
+## Estimate stages
+
+Each window view carries `estimate_stage`:
+
+| Stage | When | What is shown |
+|---|---|---|
+| `insufficient` | no valid observation in the current cycle | no dollar value; `estimate_stage_reason` is `no_observation_yet`, `quota_moved_without_valid_cost` (quota moved, but prices were unknown or coverage too low), `no_active_window` or `preliminary_unavailable` |
+| `preliminary` | ≥1 valid observation in the current cycle, formal gates not met | `preliminary_estimate`, labelled "Preliminary estimate · for reference only" |
+| `formal` | the formal gates above are met (unchanged) | `estimate`, with confidence |
+| `unavailable` | window scope unknown | utilization only |
+
+The preliminary estimate is display-only. It is computed when a view is
+rendered and is never stored. It runs `robustEstimate` over the valid
+observations of the **current cycle only**, so a new cycle starts again from
+zero. The point value is the median, and from three observations on the same
+MAD outlier rejection applies. It has no confidence level. Warnings
+(`single_observation`, `few_observations`, `small_utilization_span`) say how
+thin the data is.
+
+`estimate` keeps its meaning: in the preliminary stage `estimate.status` is
+still `collecting` and `estimate.full_capacity_usd` is still `null`. A failure
+while computing the preliminary value only turns that window into
+`insufficient` / `preliminary_unavailable`; usage handling and polling never
+call this code.
+
+Screenshots of the three stages, rendered from the local CPA v7.3.11
+integration run with the mock upstream: `docs/estimate-stages/`.
+
 ## Management API
 
 All routes are exact paths under

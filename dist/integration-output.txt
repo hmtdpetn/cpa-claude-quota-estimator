@@ -7,18 +7,28 @@ PASS  no plugin error/panic in log (0)
 == management resource and auth
 PASS  UI resource served (200)
 PASS  UI is the plugin page (1)
+PASS  UI carries the preliminary disclaimer (1)
 PASS  management without key rejected (401)
 PASS  management with wrong key rejected (401)
 PASS  management with key accepted (200)
 PASS  persistence ok/sqlite (1)
 PASS  CPA lists resource route (2001)
-== usage.handle end to end through real CPA (mock upstream)
+== usage.handle end to end through real CPA (mock upstream), estimate stages
+PASS  stage after 1 request (baseline) (insufficient/no_observation_yet)
+PASS  no dollar number while insufficient (null/null)
+PASS  stage after 2 requests (preliminary)
+PASS  preliminary full capacity (1% at $0.0930) (9.3)
+PASS  preliminary sample count (1)
+PASS  preliminary label (Preliminary estimate · for reference only)
+PASS  formal fields stay empty while preliminary (collecting/null)
 PASS  requests processed by plugin ("processed":6)
 PASS  passive header samples from real CPA ResponseHeaders ("header_quota_samples":12)
-PASS  5h utilization from headers (0.10 -> 0.15) ("utilization":15)
-PASS  7d utilization from headers (0.25) ("utilization":25)
-PASS  estimate formed (5 x 1% at $0.0930) ("full_capacity_usd":9.300)
-   observed cost (5h window): "api_equivalent_usd":0.558009
+PASS  5h utilization from headers (0.10 -> 0.15) (15)
+PASS  7d utilization from headers (0.25) (25)
+PASS  stage after 6 requests (formal/null)
+PASS  formal estimate (5 x 1% at $0.0930) (9.3)
+PASS  7d without movement stays insufficient (insufficient/no_observation_yet)
+   observed cost (5h window): 0.56
 == reconfigure through CPA management API
 PASS  PATCH plugin config (200)
 PASS  reconfigure applied in place ("quota_poll_interval":"45m0s")
@@ -36,4 +46,4 @@ PASS  CPA still serves requests after unload (200)
 == CPA exit
 PASS  CPA exit code (0)
 PASS  no panic/fatal in full CPA log (0)
-== integration result: 30 passed, 0 failed
+== integration result: 40 passed, 0 failed

@@ -23,11 +23,11 @@
 === RUN   TestAuth403KeepsLastKnownGood
 --- PASS: TestAuth403KeepsLastKnownGood (0.00s)
 === RUN   TestTokenNeverPersistedOrExposed
---- PASS: TestTokenNeverPersistedOrExposed (0.05s)
+--- PASS: TestTokenNeverPersistedOrExposed (0.06s)
 === RUN   TestShutdownStopsEverything
---- PASS: TestShutdownStopsEverything (0.42s)
+--- PASS: TestShutdownStopsEverything (0.45s)
 === RUN   TestDegradedPersistenceIsVisible
---- PASS: TestDegradedPersistenceIsVisible (0.04s)
+--- PASS: TestDegradedPersistenceIsVisible (0.05s)
 === RUN   TestRegistrationPassesHostValidation
 --- PASS: TestRegistrationPassesHostValidation (0.00s)
 === RUN   TestRegistrationCapabilityJSON
@@ -75,20 +75,46 @@
 --- PASS: TestExpiredCycleClosedOnTick (0.00s)
 === RUN   TestHistoryKeepsAtLeastTwentyCycles
 --- PASS: TestHistoryKeepsAtLeastTwentyCycles (0.00s)
+=== RUN   TestDisabledPluginIdleStopWithDefaults
+--- PASS: TestDisabledPluginIdleStopWithDefaults (0.05s)
+=== RUN   TestShutdownDrainsPendingWritesBeforeClose
+--- PASS: TestShutdownDrainsPendingWritesBeforeClose (0.06s)
 === RUN   TestRegistrationIsObserverOnly
---- PASS: TestRegistrationIsObserverOnly (0.04s)
+--- PASS: TestRegistrationIsObserverOnly (0.05s)
 === RUN   TestManagementRegistration
---- PASS: TestManagementRegistration (0.04s)
+--- PASS: TestManagementRegistration (0.05s)
 === RUN   TestManagementRoutes
---- PASS: TestManagementRoutes (0.05s)
+--- PASS: TestManagementRoutes (0.07s)
 === RUN   TestUsageHandleNeverBlocks
 --- PASS: TestUsageHandleNeverBlocks (0.01s)
 === RUN   TestUsageFiltering
---- PASS: TestUsageFiltering (0.04s)
+--- PASS: TestUsageFiltering (0.05s)
 === RUN   TestPassiveHeaderSamplesFeedEngine
---- PASS: TestPassiveHeaderSamplesFeedEngine (0.04s)
+--- PASS: TestPassiveHeaderSamplesFeedEngine (0.05s)
 === RUN   TestPanicRecovered
 --- PASS: TestPanicRecovered (0.00s)
+=== RUN   TestP1_SingleObservationPreliminary
+--- PASS: TestP1_SingleObservationPreliminary (0.00s)
+=== RUN   TestP2_TwoObservationsMedian
+--- PASS: TestP2_TwoObservationsMedian (0.00s)
+=== RUN   TestP3_ThreeObservationsSmallSpanNotFormal
+--- PASS: TestP3_ThreeObservationsSmallSpanNotFormal (0.00s)
+=== RUN   TestP4_FormalWhenGatesMet
+--- PASS: TestP4_FormalWhenGatesMet (0.00s)
+=== RUN   TestP5_UnknownPriceNoDollarEstimate
+--- PASS: TestP5_UnknownPriceNoDollarEstimate (0.00s)
+=== RUN   TestP6_ResetRestartsPreliminary
+--- PASS: TestP6_ResetRestartsPreliminary (0.00s)
+=== RUN   TestP7_SingleExtremeObservation
+--- PASS: TestP7_SingleExtremeObservation (0.00s)
+=== RUN   TestP8_PreliminaryFailureIsContained
+--- PASS: TestP8_PreliminaryFailureIsContained (0.06s)
+=== RUN   TestP9_WindowsAreIndependent
+--- PASS: TestP9_WindowsAreIndependent (0.00s)
+=== RUN   TestP10_ModelScopedWindowStages
+--- PASS: TestP10_ModelScopedWindowStages (0.00s)
+=== RUN   TestPreliminaryProductionShapedFixture
+--- PASS: TestPreliminaryProductionShapedFixture (0.00s)
 === RUN   TestNormalizeModelID
 --- PASS: TestNormalizeModelID (0.00s)
 === RUN   TestCostComputation
@@ -126,14 +152,15 @@
 === RUN   TestSanitizeError
 --- PASS: TestSanitizeError (0.00s)
 === RUN   TestStoreRoundTripRestoresEngine
---- PASS: TestStoreRoundTripRestoresEngine (0.06s)
+--- PASS: TestStoreRoundTripRestoresEngine (0.07s)
 === RUN   TestStoreDoesNotPersistSecrets
---- PASS: TestStoreDoesNotPersistSecrets (0.05s)
+--- PASS: TestStoreDoesNotPersistSecrets (0.06s)
 === RUN   TestCaseG_SQLiteUnavailable
---- PASS: TestCaseG_SQLiteUnavailable (0.02s)
+--- PASS: TestCaseG_SQLiteUnavailable (0.03s)
 === RUN   TestCaseG_WriteFailureIsContained
---- PASS: TestCaseG_WriteFailureIsContained (0.03s)
+--- PASS: TestCaseG_WriteFailureIsContained (0.04s)
 === RUN   TestPruneKeepsHistoryLimit
---- PASS: TestPruneKeepsHistoryLimit (0.04s)
+--- PASS: TestPruneKeepsHistoryLimit (0.05s)
 PASS
-ok  	cpa-claude-quota-estimator	2.036s
+ok  	cpa-claude-quota-estimator	2.312s
+?   	cpa-claude-quota-estimator/scripts/lifecycle-mock	[no test files]
