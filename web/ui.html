@@ -51,6 +51,10 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .prelim p { margin: 0 0 6px; }
 .prelim .prelim-title { font-weight: 600; color: var(--warn); font-size: 13.5px; }
 .prelim dl { margin: 6px 0; }
+.hist { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--chip); font-size: 12.5px; color: var(--muted); }
+.hist p { margin: 0 0 6px; }
+.hist .hist-title { font-weight: 600; color: var(--text); font-size: 13px; }
+.hist dl { margin: 6px 0; }
 .proj { font-size: 12.5px; margin-top: 8px; color: var(--muted); }
 .proj b { color: var(--text); font-weight: 600; }
 .err { color: var(--bad); }
@@ -210,12 +214,6 @@ const PRELIM_WARN = {
   few_observations: "⚠ 有效样本少于正式估算所需数量",
   small_utilization_span: "⚠ 数据量很少，仅供参考",
 };
-const FORMAL_REASON = {
-  "no valid observation yet": "尚无有效区间",
-  "need more valid observations": "需要更多有效样本",
-  "need more quota movement": "需要更多额度变化",
-};
-
 // Older plugin builds have no estimate_stage; derive it from the formal estimate.
 function stageOf(w) {
   if (w.estimate_stage) return w.estimate_stage;
@@ -234,6 +232,22 @@ function rowsList(rows) {
   const dl = el("dl");
   for (const [k, v] of rows) dl.append(el("dt", null, k), el("dd", null, v));
   return dl;
+}
+
+// The pooled formal estimate of recent cycles, shown only while the current
+// cycle is not formal yet. It is a reference, never the current estimate.
+function historySection(h) {
+  const hours = h.lookback_hours || 0;
+  const span = hours >= 48 ? "近 " + Math.round(hours / 24) + " 天" : "近 " + Math.round(hours) + " 小时";
+  return el("div", { class: "hist", role: "note" },
+    el("p", { class: "hist-title" }, "近期历史参考"),
+    rowsList([
+      ["API 等价完整容量", approxUSD(h.full_capacity_usd)],
+      ["历史置信度", CONF[h.confidence] || h.confidence || "—"],
+      ["历史有效样本", String(h.observation_count || 0)],
+      ["参考范围", span],
+    ]),
+    el("p", null, "基于近期历史周期的稳健估算，仅作为当前周期参考；当前周期尚未积累足够数据。"));
 }
 
 function windowSection(w) {
@@ -271,7 +285,7 @@ function windowSection(w) {
     rows.push(["粗略完整容量", approxUSD(p.full_capacity_usd)]);
     rows.push(["粗略剩余容量", approxUSD(p.remaining_capacity_usd)]);
   } else {
-    rows.push(["API 等价容量估算", "暂无估算"]);
+    rows.push(["当前周期估算", "暂无估算"]);
   }
   const b = w.burn || {};
   if (b.available) {
@@ -293,6 +307,8 @@ function windowSection(w) {
   } else if (stage === "insufficient") {
     box.append(el("p", { class: "proj" }, STAGE_REASON[w.estimate_stage_reason] || STAGE_REASON.no_observation_yet));
   }
+  const h = w.historical_reference;
+  if ((stage === "insufficient" || stage === "preliminary") && h && h.available) box.append(historySection(h));
   if (b.available) {
     let text;
     if (b.will_exhaust_before_reset && b.projected_exhaust_at) {
@@ -306,8 +322,11 @@ function windowSection(w) {
   if (cur.baseline_util > 0 && obs.utilization_observed !== undefined) {
     box.append(el("p", { class: "proj" }, "首次观测于 " + pct(cur.baseline_util, 1) + "，此前用量未计入本插件成本。"));
   }
-  if (stage === "preliminary" && est.reasons && est.reasons.length) {
-    box.append(el("p", { class: "proj" }, "正式估算尚需：" + est.reasons.map(r => FORMAL_REASON[r] || r).join("；")));
+  if (stage === "preliminary" && p) {
+    const need = [];
+    if ((p.warnings || []).some(x => x === "single_observation" || x === "few_observations")) need.push("更多有效样本");
+    if ((p.warnings || []).includes("small_utilization_span")) need.push("更多额度变化");
+    if (need.length) box.append(el("p", { class: "proj" }, "当前周期形成正式估算尚需：" + need.join("；")));
   }
   return box;
 }

@@ -5,3 +5,4 @@ dist/*.so
 *.sqlite-*
 .it/
 dist/production/*.so
+dist/candidates/*.so

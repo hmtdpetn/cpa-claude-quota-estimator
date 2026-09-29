@@ -115,31 +115,42 @@ set to 0), and model requests are unaffected.
 
 ## Estimate stages
 
-Each window view carries `estimate_stage`:
+`estimate_stage` describes the data maturity of the **current cycle only**:
 
 | Stage | When | What is shown |
 |---|---|---|
-| `insufficient` | no valid observation in the current cycle | no dollar value; `estimate_stage_reason` is `no_observation_yet`, `quota_moved_without_valid_cost` (quota moved, but prices were unknown or coverage too low), `no_active_window` or `preliminary_unavailable` |
-| `preliminary` | ≥1 valid observation in the current cycle, formal gates not met | `preliminary_estimate`, labelled "Preliminary estimate · for reference only" |
-| `formal` | the formal gates above are met (unchanged) | `estimate`, with confidence |
+| `insufficient` | no valid observation in the current cycle (always right after a reset) | no current-cycle dollar value; `estimate_stage_reason` is `no_observation_yet`, `quota_moved_without_valid_cost` (quota moved, but prices were unknown or coverage too low), `no_active_window` or `preliminary_unavailable` |
+| `preliminary` | ≥1 valid observation in the current cycle, but the current cycle does not pass the formal gates | `preliminary_estimate`, labelled "Preliminary estimate · for reference only" |
+| `formal` | the current cycle's own valid observations pass the unchanged formal gates, and the formal estimate is available | `estimate`, with confidence |
 | `unavailable` | window scope unknown | utilization only |
 
-The preliminary estimate is display-only. It is computed when a view is
-rendered and is never stored. It runs `robustEstimate` over the valid
-observations of the **current cycle only**, so a new cycle starts again from
-zero. The point value is the median, and from three observations on the same
-MAD outlier rejection applies. It has no confidence level. Warnings
-(`single_observation`, `few_observations`, `small_utilization_span`) say how
-thin the data is.
+- **Formal estimate unchanged.** `estimate` is still the formal estimator
+  over recent cycles (48 h / 21 d lookback, same gates, same median / MAD,
+  same confidence), and it is not cleared on reset. The stage check runs the
+  same `robustEstimate` with the same configuration, restricted to the
+  current cycle's observations.
+- **`historical_reference`.** While the current cycle is `insufficient` or
+  `preliminary`, the existing formal estimate is republished as
+  `historical_reference` (`source: recent_pooled_observations`), with its
+  full capacity, confidence, sample count, span and lookback. It is labelled
+  "Recent historical reference", never as the current cycle's estimate.
+  - When the current cycle is `formal`, it is hidden
+    (`reason: current_cycle_formal`).
+  - When there is no recent formal estimate, it is unavailable
+    (`reason: no_recent_formal_estimate`).
+  - It is never averaged with the preliminary value.
+- **Preliminary estimate.** It is display-only: computed when a view is
+  rendered and never stored. It is the `robustEstimate` median over the
+  current cycle's valid observations; from three observations on, the same
+  MAD outlier rejection applies. It has no confidence level. Warnings
+  (`single_observation`, `few_observations`, `small_utilization_span`) say
+  how thin the data is.
+- **Failure handling.** A failure while computing the stage only turns that
+  window into `insufficient` / `preliminary_unavailable`. Usage handling and
+  polling never call this code.
 
-`estimate` keeps its meaning: in the preliminary stage `estimate.status` is
-still `collecting` and `estimate.full_capacity_usd` is still `null`. A failure
-while computing the preliminary value only turns that window into
-`insufficient` / `preliminary_unavailable`; usage handling and polling never
-call this code.
-
-Screenshots of the three stages, rendered from the local CPA v7.3.11
-integration run with the mock upstream: `docs/estimate-stages/`.
+Screenshots (local CPA v7.3.11 integration run with the mock upstream,
+including a simulated 5h reset): `docs/estimate-stages/`.
 
 ## Management API
 

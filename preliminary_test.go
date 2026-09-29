@@ -32,7 +32,9 @@ func wantPreliminary(t *testing.T, v windowView, full, remaining float64, n int)
 	if !approx(p.FullCapacity, full, 1e-9) || !approx(p.Remaining, remaining, 1e-9) || p.Observations != n {
 		t.Fatalf("preliminary = %+v, want full %v remaining %v n %d", p, full, remaining, n)
 	}
-	if v.Estimate.Status == statusEstimated || v.Estimate.FullCapacity != nil || v.Estimate.Remaining != nil {
+	// Without recent formal history the (pooled) formal estimate must be empty;
+	// with history it is unchanged and offered only as historical_reference.
+	if (v.History == nil || !v.History.Available) && (v.Estimate.Status == statusEstimated || v.Estimate.FullCapacity != nil || v.Estimate.Remaining != nil) {
 		t.Fatalf("formal estimate must not exist in the preliminary stage: %+v", v.Estimate)
 	}
 	if p.Label != preliminaryLabel || !strings.Contains(p.Label, "for reference only") {
@@ -316,5 +318,157 @@ func TestPreliminaryProductionShapedFixture(t *testing.T) {
 	wantPreliminary(t, v7, 92, 92*0.82, 1)
 	if got := strings.Join(v7.Preliminary.Warnings, ","); got != "single_observation,small_utilization_span" {
 		t.Fatalf("7d warnings = %s", got)
+	}
+}
+
+// climb records n one-point increases in window w, each costing usd, starting
+// one step after at; it returns the time of the last sample.
+func climb(e *engine, w string, from float64, n int, usd float64, reset, at time.Time, step time.Duration) time.Time {
+	for i := 1; i <= n; i++ {
+		e.recordUsage(priced("a", "claude-opus-4-6", usd, at.Add(time.Duration(i)*step-time.Minute)))
+		e.observeQuota(sample("a", w, from+float64(i), reset, at.Add(time.Duration(i)*step)))
+	}
+	return at.Add(time.Duration(n) * step)
+}
+
+func wantHistory(t *testing.T, v windowView, available bool, full float64, reason string) {
+	t.Helper()
+	h := v.History
+	if h == nil || h.Available != available || h.Reason != reason || h.Source != historySource {
+		t.Fatalf("historical_reference = %+v, want available=%v reason=%q", h, available, reason)
+	}
+	if available && (h.FullCapacity == nil || !approx(*h.FullCapacity, full, 1e-9) || h.Label != historyLabel) {
+		t.Fatalf("historical_reference = %+v, want full %v", h, full)
+	}
+	if !available && h.FullCapacity != nil {
+		t.Fatalf("unavailable reference carries a number: %+v", h)
+	}
+}
+
+// formalCycle builds a 5h cycle that reaches the formal gates ($50 per 100%)
+// and then resets; it returns the new cycle's reset time and baseline time.
+func formalCycle(t *testing.T, e *engine) (time.Time, time.Time) {
+	t.Helper()
+	reset1 := t0.Add(4 * time.Hour)
+	e.observeQuota(sample("a", "5h", 10, reset1, t0))
+	end := climb(e, "5h", 10, 5, 0.5, reset1, t0, 20*time.Minute)
+	v := viewOf(t, e, "a", "5h", end)
+	if v.EstimateStage != stageFormal {
+		t.Fatalf("setup: old cycle stage = %s", v.EstimateStage)
+	}
+	wantHistory(t, v, false, 0, historyReasonCurrentFormal)
+	reset2 := reset1.Add(5 * time.Hour)
+	at := reset1.Add(5 * time.Minute)
+	if r := e.observeQuota(sample("a", "5h", 2, reset2, at)); r != sampleNewCycle {
+		t.Fatalf("setup: sample = %s, want new_cycle", r)
+	}
+	return reset2, at
+}
+
+// R1: after a reset the current cycle has no observation, so the stage is
+// insufficient although the pooled formal estimate still exists; that
+// estimate is unchanged and offered only as a historical reference.
+func TestR1_ResetAfterFormalIsInsufficient(t *testing.T) {
+	e := testEngine()
+	_, at := formalCycle(t, e)
+	v := viewOf(t, e, "a", "5h", at)
+	if v.EstimateStage != stageInsufficient || v.StageReason != stageReasonNoObservation || v.Preliminary != nil {
+		t.Fatalf("new cycle: stage %q (%s) preliminary %+v", v.EstimateStage, v.StageReason, v.Preliminary)
+	}
+	want := robustEstimate(e.pooledObservationsLocked(windowKey{"a", "5h"}, at), e.cfg)
+	if v.Estimate.Status != statusEstimated || *v.Estimate.FullCapacity != *want.FullCapacity || !approx(*v.Estimate.FullCapacity, 50, 1e-9) {
+		t.Fatalf("pooled formal estimate changed: %+v", v.Estimate)
+	}
+	wantHistory(t, v, true, 50, "")
+	if v.History.Observations != 5 || v.History.Confidence != v.Estimate.Confidence || v.History.LookbackHours != 48 {
+		t.Fatalf("historical_reference = %+v", v.History)
+	}
+}
+
+// R2: the first valid observation of the new cycle is a current-cycle
+// preliminary estimate, shown next to (never averaged with) the reference.
+func TestR2_PreliminaryWithHistoricalReference(t *testing.T) {
+	e := testEngine()
+	reset2, at := formalCycle(t, e)
+	now := climb(e, "5h", 2, 1, 0.6, reset2, at, 20*time.Minute) // 1% for $0.60 -> $60
+	v := viewOf(t, e, "a", "5h", now)
+	wantPreliminary(t, v, 60, 60*0.97, 1)
+	// The pooled estimate rejects the $60 interval as an outlier and stays $50.
+	wantHistory(t, v, true, 50, "")
+	if *v.Estimate.FullCapacity != 50 || v.Estimate.Outliers != 1 {
+		t.Fatalf("pooled formal estimate = %+v", v.Estimate)
+	}
+}
+
+// R3: once the new cycle itself passes the formal gates, the stage is formal,
+// the number is the existing formal estimator's, and the reference is hidden.
+func TestR3_NewCycleReachesFormal(t *testing.T) {
+	e := testEngine()
+	reset2, at := formalCycle(t, e)
+	now := climb(e, "5h", 2, 2, 0.5, reset2, at, 20*time.Minute)
+	if v := viewOf(t, e, "a", "5h", now); v.EstimateStage != stagePreliminary {
+		t.Fatalf("2 obs / 2%%: stage %s", v.EstimateStage)
+	}
+	e.recordUsage(priced("a", "claude-opus-4-6", 1.5, now.Add(time.Minute)))
+	now = now.Add(20 * time.Minute)
+	e.observeQuota(sample("a", "5h", 7, reset2, now)) // +3% for $1.50 -> $50; 3 obs, 5% span
+	v := viewOf(t, e, "a", "5h", now)
+	if v.EstimateStage != stageFormal || v.Preliminary != nil || v.StageReason != "" {
+		t.Fatalf("stage %q preliminary %+v", v.EstimateStage, v.Preliminary)
+	}
+	want := robustEstimate(e.pooledObservationsLocked(windowKey{"a", "5h"}, now), e.cfg)
+	if v.Estimate.Status != statusEstimated || *v.Estimate.FullCapacity != *want.FullCapacity || v.Estimate.N != want.N {
+		t.Fatalf("formal = %+v, want %+v", v.Estimate, want)
+	}
+	wantHistory(t, v, false, 0, historyReasonCurrentFormal)
+}
+
+// R4: without a recent formal estimate there is nothing to reference.
+func TestR4_ResetWithoutHistory(t *testing.T) {
+	e := testEngine()
+	reset1 := t0.Add(2 * time.Hour)
+	e.observeQuota(sample("a", "5h", 10, reset1, t0))
+	end := climb(e, "5h", 10, 2, 0.5, reset1, t0, 20*time.Minute)
+	v := viewOf(t, e, "a", "5h", end)
+	wantPreliminary(t, v, 50, 44, 2)
+	wantHistory(t, v, false, 0, historyReasonNone)
+	at := reset1.Add(5 * time.Minute)
+	e.observeQuota(sample("a", "5h", 1, reset1.Add(5*time.Hour), at))
+	v = viewOf(t, e, "a", "5h", at)
+	if v.EstimateStage != stageInsufficient || v.Preliminary != nil || v.Estimate.Status == statusEstimated {
+		t.Fatalf("stage %q preliminary %+v estimate %+v", v.EstimateStage, v.Preliminary, v.Estimate)
+	}
+	wantHistory(t, v, false, 0, historyReasonNone)
+}
+
+// R5: a 5h reset does not touch the 7d window.
+func TestR5_WindowsResetIndependently(t *testing.T) {
+	e := testEngine()
+	r5, r7 := t0.Add(4*time.Hour), t0.Add(5*24*time.Hour)
+	e.observeQuota(sample("a", "5h", 10, r5, t0))
+	e.observeQuota(sample("a", "7d", 30, r7, t0))
+	at := t0
+	for i := 1; i <= 5; i++ {
+		e.recordUsage(priced("a", "claude-opus-4-6", 0.5, at.Add(time.Minute)))
+		at = at.Add(20 * time.Minute)
+		e.observeQuota(sample("a", "5h", 10+float64(i), r5, at))
+		e.observeQuota(sample("a", "7d", 30+float64(i), r7, at))
+	}
+	for _, w := range []string{"5h", "7d"} {
+		if v := viewOf(t, e, "a", w, at); v.EstimateStage != stageFormal {
+			t.Fatalf("%s before reset: %s", w, v.EstimateStage)
+		}
+	}
+	at = r5.Add(5 * time.Minute)
+	e.observeQuota(sample("a", "5h", 1, r5.Add(5*time.Hour), at))
+	e.observeQuota(sample("a", "7d", 35, r7, at))
+	v5, v7 := viewOf(t, e, "a", "5h", at), viewOf(t, e, "a", "7d", at)
+	if v5.EstimateStage != stageInsufficient || v7.EstimateStage != stageFormal {
+		t.Fatalf("after 5h reset: 5h=%s 7d=%s", v5.EstimateStage, v7.EstimateStage)
+	}
+	wantHistory(t, v5, true, 50, "")
+	wantHistory(t, v7, false, 0, historyReasonCurrentFormal)
+	if !approx(*v7.Estimate.FullCapacity, 50, 1e-9) || v7.Estimate.N != 5 {
+		t.Fatalf("7d formal = %+v, want $50 from its own 5 observations", v7.Estimate)
 	}
 }

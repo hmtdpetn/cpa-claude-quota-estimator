@@ -13,7 +13,7 @@ import (
 const (
 	pluginID      = "cpa-claude-quota-estimator"
 	pluginName    = "CPA Claude Quota Estimator"
-	pluginVersion = "0.2.0"
+	pluginVersion = "0.2.1"
 
 	abiVersion uint32 = 1
 	// schemaVersion 6 keeps management JSON responses unescaped. Nothing in

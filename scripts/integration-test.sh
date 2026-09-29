@@ -119,7 +119,16 @@ check "7d utilization from headers (0.25)" "$(stage formal 7d current.utilizatio
 check "stage after 6 requests" "$(stage formal 5h estimate_stage)/$(stage formal 5h preliminary_estimate)" "formal/null"
 check "formal estimate (5 x 1% at \$0.0930)" "$(stage formal 5h estimate.full_capacity_usd)" "9.3"
 check "7d without movement stays insufficient" "$(stage formal 7d estimate_stage)/$(stage formal 7d estimate_stage_reason)" "insufficient/no_observation_yet"
+check "no historical reference while insufficient without history" "$(stage insufficient 5h historical_reference.available)/$(stage insufficient 5h historical_reference.reason)" "False/no_recent_formal_estimate"
+check "historical reference hidden while current cycle is formal" "$(stage formal 5h historical_reference.available)/$(stage formal 5h historical_reference.reason)" "False/current_cycle_formal"
 cp "$IT/ui-states/formal.json" "$IT/accounts.json"
+send; snap reset-insufficient  # mock resets 5h: later resets_at, 2%
+check "stage after 5h reset (current cycle has 0 observations)" "$(stage reset-insufficient 5h estimate_stage)/$(stage reset-insufficient 5h preliminary_estimate)" "insufficient/null"
+check "pooled formal estimate unchanged after reset" "$(stage reset-insufficient 5h estimate.status)/$(stage reset-insufficient 5h estimate.full_capacity_usd)" "estimated/9.3"
+check "historical reference offered after reset" "$(stage reset-insufficient 5h historical_reference.available)/$(stage reset-insufficient 5h historical_reference.full_capacity_usd)" "True/9.3"
+send; snap reset-preliminary   # 3%: first observation of the new cycle
+check "new cycle preliminary with historical reference" "$(stage reset-preliminary 5h estimate_stage)/$(stage reset-preliminary 5h preliminary_estimate.observation_count)/$(stage reset-preliminary 5h historical_reference.available)" "preliminary/1/True"
+check "7d unaffected by the 5h reset" "$(stage reset-preliminary 7d estimate_stage)/$(stage reset-preliminary 7d current.utilization)" "insufficient/25"
 echo "   observed cost (5h window): $(stage formal 5h observed.api_equivalent_usd)"
 
 echo "== reconfigure through CPA management API"

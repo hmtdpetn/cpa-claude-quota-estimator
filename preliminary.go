@@ -2,11 +2,13 @@ package main
 
 import "math"
 
-// Estimate stages shown per window. "formal" is exactly the gated estimate
-// robustEstimate produces over the lookback pool; this file never changes it.
-// A preliminary estimate is display-only: it is computed on demand when a
-// management view is rendered, is never persisted, and never feeds the formal
-// estimate, polling, usage handling or anything CPA does with a request.
+// Estimate stages describe the data maturity of the current cycle only. The
+// formal estimate (robustEstimate over the lookback pool, windowView.estimate)
+// is never changed here: it keeps pooling recent cycles, and while the current
+// cycle is not formal yet it is shown as a separate historical reference.
+// Everything in this file is display-only: computed on demand when a
+// management view is rendered, never persisted, and never used by polling,
+// usage handling or anything CPA does with a request.
 const (
 	stageInsufficient = "insufficient"
 	stagePreliminary  = "preliminary"
@@ -19,8 +21,15 @@ const (
 	stageReasonUnknownScope     = "window_scope_unknown"
 	stageReasonPreliminaryError = "preliminary_unavailable"
 
+	historySource              = "recent_pooled_observations"
+	historyReasonCurrentFormal = "current_cycle_formal"
+	historyReasonNone          = "no_recent_formal_estimate"
+	historyReasonUnknownScope  = "window_scope_unknown"
+
 	preliminaryLabel = "Preliminary estimate · for reference only"
 	preliminaryNote  = "Based on the currently observed workload, model mix, and cache behavior. Early estimates may vary substantially and are not an Anthropic-provided USD balance."
+	historyLabel     = "Recent historical reference"
+	historyNote      = "Based on recent historical observations. The current quota cycle has not yet accumulated enough data for a formal estimate."
 )
 
 type preliminaryEstimate struct {
@@ -35,6 +44,42 @@ type preliminaryEstimate struct {
 	Label        string   `json:"label"`
 	Note         string   `json:"note"`
 	Warnings     []string `json:"warnings"`
+}
+
+// historicalReference republishes the existing pooled formal estimate while
+// the current cycle is not formal yet. It is a reference for the current
+// cycle, never its formal estimate.
+type historicalReference struct {
+	Available     bool     `json:"available"`
+	Reason        string   `json:"reason,omitempty"`
+	FullCapacity  *float64 `json:"full_capacity_usd"`
+	Confidence    string   `json:"confidence,omitempty"`
+	Observations  int      `json:"observation_count"`
+	SpanPct       float64  `json:"utilization_span_percent"`
+	LookbackHours float64  `json:"lookback_hours"`
+	Source        string   `json:"source"`
+	Label         string   `json:"label"`
+	Note          string   `json:"note"`
+}
+
+func (e *engine) historicalReferenceLocked(k windowKey, stage string, est estimate) *historicalReference {
+	h := &historicalReference{Source: historySource, Label: historyLabel, Note: historyNote, LookbackHours: e.lookback(k.Window).Hours()}
+	switch {
+	case stage == stageUnavailable:
+		h.Reason = historyReasonUnknownScope
+	case stage == stageFormal:
+		h.Reason = historyReasonCurrentFormal
+	case est.Status != statusEstimated || est.FullCapacity == nil:
+		h.Reason = historyReasonNone
+	default:
+		v := *est.FullCapacity
+		h.Available = true
+		h.FullCapacity = &v
+		h.Confidence = est.Confidence
+		h.Observations = est.N
+		h.SpanPct = est.SpanPct
+	}
+	return h
 }
 
 // computePreliminary is a variable only so tests can make it fail.
@@ -73,37 +118,32 @@ func preliminaryFromObservations(obs []observation, cfg engineConfig, remainingP
 	return p
 }
 
-// safePreliminary contains any failure of the preliminary computation to the
-// view being rendered.
-func safePreliminary(obs []observation, cfg engineConfig, remainingPct, observedCost float64) (p *preliminaryEstimate, failed bool) {
-	defer func() {
-		if recover() != nil {
-			p, failed = nil, true
-		}
-	}()
-	return computePreliminary(obs, cfg, remainingPct, observedCost), false
-}
-
-// stageLocked classifies one window. A formal estimate always wins; otherwise
-// only valid observations of the current cycle count, so a new cycle starts
-// from zero and never inherits the previous cycle's early number.
-func (e *engine) stageLocked(k windowKey, cy *cycle, est estimate, remainingPct float64) (string, string, *preliminaryEstimate) {
+// stageLocked classifies the current cycle. It is formal only when the
+// current cycle's own valid observations pass the unchanged formal gates
+// (robustEstimate with the same configuration) and the existing formal
+// estimate is available to display; a new cycle therefore starts again at
+// insufficient even when recent cycles produced a formal estimate. Any
+// failure is contained to the view being rendered.
+func (e *engine) stageLocked(k windowKey, cy *cycle, est estimate, remainingPct float64) (stage, reason string, p *preliminaryEstimate) {
 	switch {
 	case windowScope(k.Window) == scopeUnknown:
 		return stageUnavailable, stageReasonUnknownScope, nil
-	case est.Status == statusEstimated:
-		return stageFormal, "", nil
 	case cy == nil:
 		return stageInsufficient, stageReasonNoActiveWindow, nil
 	}
+	defer func() {
+		if recover() != nil {
+			stage, reason, p = stageInsufficient, stageReasonPreliminaryError, nil
+		}
+	}()
 	obs := e.cycleObservationsLocked(k, cy.ID)
-	p, failed := safePreliminary(obs, e.cfg, remainingPct, cy.ObservedCost)
-	switch {
-	case failed:
-		return stageInsufficient, stageReasonPreliminaryError, nil
-	case p != nil:
+	if robustEstimate(obs, e.cfg).Status == statusEstimated && est.Status == statusEstimated {
+		return stageFormal, "", nil
+	}
+	if p = computePreliminary(obs, e.cfg, remainingPct, cy.ObservedCost); p != nil {
 		return stagePreliminary, "", p
-	case len(obs) > 0:
+	}
+	if len(obs) > 0 {
 		return stageInsufficient, stageReasonNoValidCost, nil
 	}
 	return stageInsufficient, stageReasonNoObservation, nil

@@ -319,11 +319,12 @@ type windowView struct {
 	Current       map[string]any `json:"current"`
 	Observed      map[string]any `json:"observed"`
 	Estimate      estimate       `json:"estimate"`
-	// Stage and preliminary_estimate are additive: estimate keeps its meaning
-	// and only ever carries the formal number.
+	// Stage, preliminary_estimate and historical_reference are additive:
+	// estimate keeps its meaning and only ever carries the formal number.
 	EstimateStage string               `json:"estimate_stage"`
 	StageReason   string               `json:"estimate_stage_reason,omitempty"`
 	Preliminary   *preliminaryEstimate `json:"preliminary_estimate"`
+	History       *historicalReference `json:"historical_reference"`
 	Burn          burnRate             `json:"burn"`
 	Labels        []string             `json:"labels"`
 	Rejected      map[string]int       `json:"rejected_samples"`
@@ -397,6 +398,7 @@ func (e *engine) windowViewLocked(k windowKey, now time.Time) windowView {
 		}
 		v.Estimate = est
 		v.EstimateStage, v.StageReason, _ = e.stageLocked(k, nil, est, 0)
+		v.History = e.historicalReferenceLocked(k, v.EstimateStage, est)
 		v.Observed = map[string]any{}
 		return v
 	}
@@ -448,6 +450,7 @@ func (e *engine) windowViewLocked(k windowKey, now time.Time) windowView {
 	}
 	v.Estimate = est
 	v.EstimateStage, v.StageReason, v.Preliminary = e.stageLocked(k, cy, est, remainingPct)
+	v.History = e.historicalReferenceLocked(k, v.EstimateStage, est)
 	v.Burn = computeBurn(cy, e.scopeCountersLocked(k.Account, scope), now)
 	return v
 }

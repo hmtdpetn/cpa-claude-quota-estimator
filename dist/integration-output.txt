@@ -28,6 +28,13 @@ PASS  7d utilization from headers (0.25) (25)
 PASS  stage after 6 requests (formal/null)
 PASS  formal estimate (5 x 1% at $0.0930) (9.3)
 PASS  7d without movement stays insufficient (insufficient/no_observation_yet)
+PASS  no historical reference while insufficient without history (False/no_recent_formal_estimate)
+PASS  historical reference hidden while current cycle is formal (False/current_cycle_formal)
+PASS  stage after 5h reset (current cycle has 0 observations) (insufficient/null)
+PASS  pooled formal estimate unchanged after reset (estimated/9.3)
+PASS  historical reference offered after reset (True/9.3)
+PASS  new cycle preliminary with historical reference (preliminary/1/True)
+PASS  7d unaffected by the 5h reset (insufficient/25)
    observed cost (5h window): 0.56
 == reconfigure through CPA management API
 PASS  PATCH plugin config (200)
@@ -46,4 +53,4 @@ PASS  CPA still serves requests after unload (200)
 == CPA exit
 PASS  CPA exit code (0)
 PASS  no panic/fatal in full CPA log (0)
-== integration result: 40 passed, 0 failed
+== integration result: 47 passed, 0 failed
