@@ -6,3 +6,14 @@ dist/*.so
 .it/
 dist/production/*.so
 dist/candidates/*.so
+# local secrets, runtime data and binaries: never commit
+*.so
+*.sqlite3
+*.db
+*.db-*
+*.log
+.env
+.env.*
+secrets/
+key/
+*.key
